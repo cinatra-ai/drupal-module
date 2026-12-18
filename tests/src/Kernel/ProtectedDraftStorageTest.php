@@ -34,6 +34,7 @@ final class ProtectedDraftStorageTest extends KernelTestBase {
 
   use ContentModerationTestTrait;
   use ImageFieldFixtureTrait;
+  use TextWithSummaryModuleTrait;
 
   /**
    * {@inheritdoc}
@@ -88,6 +89,7 @@ final class ProtectedDraftStorageTest extends KernelTestBase {
    */
   protected function setUp(): void {
     parent::setUp();
+    $this->enableTextWithSummaryModule();
     $this->installConfig(['system', 'user', 'field', 'filter', 'node', 'content_moderation', 'cinatra']);
     $this->installSchema('node', ['node_access']);
     $this->installEntitySchema('user');
