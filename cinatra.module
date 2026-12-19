@@ -10,6 +10,7 @@ declare(strict_types=1);
 use Drupal\cinatra\PreviewAuth;
 use Drupal\cinatra\PreviewRender;
 use Drupal\cinatra\PublishWebhook;
+use Drupal\cinatra\WidgetTheme;
 use Drupal\Component\Utility\Html;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
@@ -115,6 +116,25 @@ function cinatra_page_attachments(array &$attachments): void {
   $attachments['#attached']['library'][] = 'cinatra/fallback';
   $attachments['#attached']['drupalSettings']['cinatra']['cinatraUrl'] = $cinatra_url;
 
+  // The colours of the chrome come from the theme of the instance. THIS
+  // SERVER reads them (never the browser) and prints them as CSS custom
+  // properties on the elements this module renders. Nothing is printed when
+  // the instance gives no theme: the chrome then shows system colours. The
+  // page carries a cache tag that WidgetTheme::read() invalidates when a
+  // later read gives other colours.
+  $attachments['#cache']['tags'][] = WidgetTheme::CACHE_TAG;
+  $theme_css = WidgetTheme::css(WidgetTheme::read($cinatra_url));
+  if ($theme_css !== '') {
+    $attachments['#attached']['html_head'][] = [
+      [
+        '#tag' => 'style',
+        '#value' => $theme_css,
+        '#attributes' => ['id' => 'cinatra-widget-theme'],
+      ],
+      'cinatra_widget_theme',
+    ];
+  }
+
   // The real bundle attaches only when the API key is also set server-side;
   // otherwise the fallback explains the misconfiguration when the button is
   // clicked. The long-lived api_key is read here only to decide whether the
@@ -190,12 +210,12 @@ function cinatra_page_bottom(array &$page_bottom): void {
   $close = Html::escape((string) t('Close'));
   $cannot_connect = Html::escape((string) t('Could not connect to your Cinatra instance.'));
 
-  // Brand logo color (#7a2e3a) matches the WordPress fallback + canonical mark.
+  // The logo takes currentColor; the style sheet sets it from the widget theme.
   $html = '<div id="cinatra-root"></div>'
     . '<button id="cw-fallback-btn" title="' . $assistant_label . '" aria-label="' . $assistant_label . '">'
     . '<svg width="22" height="14" viewBox="0 0 512 320" fill="none" xmlns="http://www.w3.org/2000/svg">'
-    . '<path d="M72 214 C 72 200 96 190 130 188 C 168 186 196 200 256 210 C 316 220 358 214 400 200 C 426 192 440 196 440 208 C 440 222 420 234 388 242 C 340 254 288 256 256 256 C 202 256 132 248 100 238 C 80 232 72 224 72 214 Z" fill="#7a2e3a"/>'
-    . '<path d="M146 188 C 150 130 176 86 212 72 C 226 66 240 64 252 64 C 262 64 270 70 268 80 L 264 100 C 272 88 288 82 300 82 C 332 82 356 118 362 188 Z" fill="#7a2e3a"/>'
+    . '<path d="M72 214 C 72 200 96 190 130 188 C 168 186 196 200 256 210 C 316 220 358 214 400 200 C 426 192 440 196 440 208 C 440 222 420 234 388 242 C 340 254 288 256 256 256 C 202 256 132 248 100 238 C 80 232 72 224 72 214 Z" fill="currentColor"/>'
+    . '<path d="M146 188 C 150 130 176 86 212 72 C 226 66 240 64 252 64 C 262 64 270 70 268 80 L 264 100 C 272 88 288 82 300 82 C 332 82 356 118 362 188 Z" fill="currentColor"/>'
     . '</svg>'
     . '</button>'
     . '<div id="cw-fallback-error">'

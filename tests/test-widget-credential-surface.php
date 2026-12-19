@@ -229,5 +229,111 @@ $check(
   'no shipped PHP/YAML composes a call to a retired instance endpoint' . ($endpointOffenders ? ' (found in: ' . implode(', ', $endpointOffenders) . ')' : ''),
 );
 
+// ---------------------------------------------------------------------------
+// [W] The widget theme: the chrome takes its colours from the instance.
+//
+// The server reads one small style sheet from the instance, holds it to a
+// strict grammar, and prints only names it writes itself with `#rrggbb`
+// values. The browser makes no request for it. parse() and css() need no
+// Drupal bootstrap, so they are pinned here; read() is the transport.
+// ---------------------------------------------------------------------------
+echo "\n[W] the widget theme is read by a strict parser and printed whole or not at all\n";
+
+require_once $root . '/src/WidgetTheme.php';
+$theme = '\Drupal\cinatra\WidgetTheme';
+$roles = $theme::ROLES;
+$decls = [];
+foreach ($roles as $i => $role) {
+  $decls[] = $role . ':#' . str_pad(dechex(0x101010 + $i), 6, '0', STR_PAD_LEFT);
+}
+$head = "/* cinatra-widget-theme format=1 pack=neutral mode=light */\n";
+$good = $head . ':root{' . implode(';', $decls) . "}\n";
+$parsed = $theme::parse($good);
+$check(count($parsed) === 11 && array_keys($parsed) === $roles, 'a good body gives each of the eleven roles');
+$check($parsed['--cinatra-widget-surface'] === '#101010', 'each value is the #rrggbb of the body');
+$check(
+  count($theme::parse($head . ':root{' . implode(';', $decls) . ";--cinatra-widget-future-role:#abcdef}\n")) === 11,
+  'a role this module does not know is left out, the rest stays'
+);
+$check($theme::parse(str_replace('format=1', 'format=2', $good)) === [], 'another format version is refused');
+$check(
+  $theme::parse($head . ':root{' . implode(';', array_slice($decls, 1)) . "}\n") === [],
+  'a body without one of the eleven roles is refused'
+);
+$check(
+  $theme::parse($head . ':root{' . $decls[0] . ';' . implode(';', $decls) . "}\n") === [],
+  'a name twice is refused'
+);
+$check(
+  $theme::parse(str_replace('#101010', 'red', $good)) === []
+  && $theme::parse(str_replace('#101010', 'rgb(0,0,0)', $good)) === []
+  && $theme::parse(str_replace('#101010', '#FFFFFF', $good)) === []
+  && $theme::parse(str_replace('#101010', '#fff', $good)) === [],
+  'a value that is not a lower-case #rrggbb is refused'
+);
+$check(
+  $theme::parse(str_replace("}\n", "}</style><script>alert(1)</script>\n", $good)) === []
+  && $theme::parse($good . "body{display:none}\n") === []
+  && $theme::parse($good . 'x') === []
+  && $theme::parse($good . "\n") === []
+  && $theme::parse(str_replace("\n", "\r\n", $good)) === [],
+  'markup, a second rule, text after the rule, a second line end and CRLF are refused'
+);
+$check(
+  $theme::parse('') === []
+  && $theme::parse('<!doctype html><html></html>') === []
+  && $theme::parse($good . str_repeat(' ', $theme::MAX_BYTES)) === [],
+  'an empty body, an HTML page and a body over the size bound are refused'
+);
+$css = $theme::css($parsed);
+$check(
+  preg_match('/^#cinatra-root,#cw-fallback-btn,#cw-fallback-error\{(?:--cinatra-widget-[a-z-]+:#[0-9a-f]{6};?){11}\}$/', $css) === 1
+  && !str_contains($css, ':root'),
+  'the rule sits on the widget host and the fallback chrome, with exactly the eleven roles'
+);
+$check($theme::css([]) === '', 'no theme prints nothing');
+foreach ([
+  'markup' => 'red;}</style><script>alert(1)</script>',
+  'three digits' => '#fff',
+  'upper case' => '#FFFFFF',
+  'a final line end' => "#ffffff\n",
+  'not a string' => ['#ffffff'],
+] as $label => $bad) {
+  $check(
+    $theme::css(array_merge($parsed, ['--cinatra-widget-surface' => $bad])) === '',
+    "$label in one role prints nothing"
+  );
+}
+$partial = $parsed;
+unset($partial['--cinatra-widget-logo']);
+$check($theme::css($partial) === '', 'a map without one role prints nothing');
+$check(
+  !str_contains($theme::css(array_merge($parsed, ['--not-a-role' => '#654321'])), '--not-a-role'),
+  'a name outside the list is never printed'
+);
+
+// The transport: a GET with no credential and no redirect, behind the guard.
+$themeSource = (string) file_get_contents($root . '/src/WidgetTheme.php');
+$check(
+  str_contains($themeSource, "'allow_redirects' => FALSE")
+  && str_contains($themeSource, 'Ssrf::isAllowedUrl($endpoint)')
+  && str_contains($themeSource, "request('GET', \$endpoint")
+  && !str_contains($themeSource, 'Authorization')
+  && !str_contains($themeSource, 'api_key'),
+  'the read is a GET behind the SSRF guard, follows no redirect and carries no credential'
+);
+
+// No colour literal for the chrome anywhere in the module.
+$fallbackCss = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($root . '/css/cinatra-fallback.css'));
+$check(preg_match('/#[0-9a-fA-F]{3,8}\b/', $fallbackCss) === 0, 'the fallback style sheet has no hex colour');
+$check(
+  preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $fallbackCss) >= 8,
+  'the fallback style sheet reads the widget theme with a system colour fallback'
+);
+$check(
+  preg_match('/fill="#[0-9a-fA-F]{3,8}"/', (string) file_get_contents($root . '/cinatra.module')) === 0,
+  'the fallback logo takes currentColor, not a literal'
+);
+
 echo "\n$checks checks, $failures failure(s)\n";
 exit($failures === 0 ? 0 : 1);
