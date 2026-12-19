@@ -40,6 +40,7 @@ use Drupal\workflows\WorkflowInterface;
 final class DevSitePageMigrationTest extends KernelTestBase {
 
   use ContentModerationTestTrait;
+  use TextWithSummaryModuleTrait;
 
   /**
    * The changed time of every fixture page, older than the request time.
@@ -81,6 +82,7 @@ final class DevSitePageMigrationTest extends KernelTestBase {
    */
   protected function setUp(): void {
     parent::setUp();
+    $this->enableTextWithSummaryModule();
     putenv('CINATRA_DEV_SITE=1');
     PageMutation::reset();
     $this->installConfig(['system', 'user', 'field', 'filter', 'node', 'language', 'content_moderation', 'cinatra']);
