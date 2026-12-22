@@ -190,11 +190,10 @@ Apache-2.0, which is compatible with the GPL.
 The Project Browser project logo, in `.drupalorg/images/`, carries the Cinatra
 brand:
 
-- `.drupalorg/images/logo.png` — **512×512 PNG**, no animation, square corners,
-  ~2 KB (well under the ~10 KB Project Browser guidance; compressed with
-  pngquant). The sanctioned brand **primary (mustard)** colourway: the mustard
-  fedora mark (`#c79545`) on a white/paper ground (`#ffffff`).
-- `.drupalorg/images/logo_svg.txt` — the vector master for crisp rendering.
+- `.drupalorg/images/logo.png`: **512×512 PNG**, no animation, square corners,
+  under the ~10 KB Project Browser guidance (compressed with pngquant). The
+  Cinatra mark in ink (`#000`) on a white ground (`#ffffff`).
+- `.drupalorg/images/logo_svg.txt`: the vector master for crisp rendering.
 
 **Promotion at project-creation time** (Project Browser requires the files at the
 repo *root* on the default branch):
@@ -208,14 +207,11 @@ git add logo.png logo_svg.txt && git commit -m "chore: add Project Browser logo"
 Do not also add a logo to the project page "Images" field — Project Browser uses
 the repo-root `logo.png`, and a duplicate in the Images field is deprecated.
 
-> Why mustard-on-white and not the navy ground: the Cinatra brand rule is
-> "mustard on paper or surface; never mustard on the navy ground"
-> (brand asset metadata, `assets/logo/variants.json`, `meta.rule`). The mustard
-> fedora reads correctly on a white/paper ground, so that is the colourway used
-> here. The PNG is rendered with **square corners and no border** — Project Browser
-> applies its own mask and renders the tile on its own surface, so we bake in
-> neither a corner radius nor a chip. Brand source: the Cinatra design system's
-> `assets/logo/variants.json` (`colorways.mustard`) and `tokens/brand.json`.
+> Why ink on white: the Cinatra logo is ink only, never a brand colour. The PNG
+> is rendered with **square corners and no border**: Project Browser applies its
+> own mask and renders the tile on its own surface, so we bake in neither a
+> corner radius nor a chip. Brand source: the Cinatra design system's decided
+> mark (`assets/logo/next/mark.compact.svg`).
 
 ## Screenshots — files + alt text
 
