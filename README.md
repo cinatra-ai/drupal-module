@@ -155,6 +155,9 @@ The module ships two authored files — `js/cinatra-fallback.js` and
 `css/cinatra-fallback.css` — which are the fallback chrome that shows while the
 assistant widget loads or when the instance is unreachable. These conform to
 Drupal JS/CSS conventions (`Drupal.behaviors`, `"use strict"`, `Drupal.t()`).
+The fallback style sheet also declares the `@font-face` for the bundled Geist
+font (`fonts/geist/`), so the widget and the fallback chrome use the font of the
+default theme without a request to a third party.
 
 `js/cinatra-widget.js` is the vendored assistant widget bundle (Apache-2.0) and
 is excluded from PHPCS; see `cinatra.libraries.yml` for the library declaration.
@@ -191,4 +194,7 @@ Please open a pull request against the `main` branch. Run `composer phpcs` and
 ## License
 
 GPL-2.0-or-later. See [LICENSE](LICENSE). The bundled assistant widget is the
-Cinatra app frontend under Apache-2.0, which is compatible with the GPL.
+Cinatra app frontend under Apache-2.0, which is compatible with the GPL. The
+bundled Geist font (`fonts/geist/`) is under the SIL Open Font License 1.1; its
+licence text ships beside it. The module loads it from its own path and
+requests no font from a third party.
