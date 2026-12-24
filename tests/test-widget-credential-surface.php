@@ -372,6 +372,14 @@ $check(
   'an empty dark rule keeps the light values; a dark rule with a brace refuses the whole body'
 );
 $check(
+  $theme::parse($head2 . ':root{' . implode(';', $decls) . "}\n"
+    . '@media (prefers-color-scheme: dark){:root{' . implode(";\n", $darkDecls) . "}}\n") === []
+  && $theme::parse($head2 . ':root{' . implode(';', $decls) . "}\n"
+    . '@media (prefers-color-scheme: dark){:root{' . implode(";\r", $darkDecls) . "}}\n") === []
+  && $theme::parse(str_replace('dark){:root{', "dark){:root{\n", $good2)) === [],
+  'a line end inside the dark rule refuses the whole body, the light values too'
+);
+$check(
   $theme::parse($head2 . ':root{' . implode(';', $decls) . "}\n") === []
   && $theme::parse($good . $darkRule) === []
   && $theme::parse(str_replace('format=2', 'format=3', $good2)) === [],
