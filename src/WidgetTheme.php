@@ -111,11 +111,16 @@ final class WidgetTheme {
    *   `@media (prefers-color-scheme: dark){:root{...}}` rule with the dark
    *   values.
    *
-   * Each declaration is `--cinatra-widget-<name>:#rrggbb`. A body of another
-   * version, a body with a name twice in one rule, and a body with any other
-   * character give an empty map. A light rule without each role this module
-   * knows refuses the body. A dark rule without each role gives the light
-   * values only, and the dark chrome then shows the stock dark values.
+   * The light values apply whole or not at all. Each light declaration is
+   * `--cinatra-widget-<name>:#rrggbb`. A body of another version, a light rule
+   * with a name twice or without each role this module knows, and a body with
+   * any other character outside the dark rule give an empty map.
+   *
+   * The dark values follow the same rule on their own. A dark rule that does
+   * not hold each role once as `#rrggbb` (a value of another notation, a name
+   * twice, a role absent) drops every dark value, and the light values stay.
+   * The dark chrome then shows the stock dark values. The dark rule holds no
+   * brace and no line end, so the grammar of the body stays anchored.
    *
    * @param string $body
    *   The response body.
@@ -129,28 +134,30 @@ final class WidgetTheme {
       return [];
     }
     $declaration = '--cinatra-widget-[a-z-]{1,40}:#[0-9a-f]{6}';
-    $rule = '(' . $declaration . '(?:;' . $declaration . '){0,31})';
+    $rule = $declaration . '(?:;' . $declaration . '){0,31}';
     $grammar1 = '/\A\/\* cinatra-widget-theme format=1 pack=[a-z0-9-]{1,32} mode=light \*\/\n'
-      . ':root\{' . $rule . '\}\n\z/';
+      . ':root\{(' . $rule . ')\}\n\z/';
     $grammar2 = '/\A\/\* cinatra-widget-theme format=2 pack=[a-z0-9-]{1,32} mode=light,dark \*\/\n'
-      . ':root\{' . $rule . '\}\n'
-      . '@media \(prefers-color-scheme: dark\)\{:root\{' . $rule . '\}\}\n\z/';
+      . ':root\{(' . $rule . ')\}\n'
+      . '@media \(prefers-color-scheme: dark\)\{:root\{([^{}\r\n]*)\}\}\n\z/';
     if (preg_match($grammar1, $body, $match) === 1) {
       $light = self::parseRule($match[1]);
       $dark = [];
     }
     elseif (preg_match($grammar2, $body, $match) === 1) {
       $light = self::parseRule($match[1]);
-      $dark = self::parseRule($match[2]);
+      // The dark rule is held to the strict grammar here, apart from the
+      // light rule: a dark rule that fails it drops only the dark values.
+      $dark = preg_match('/\A' . $rule . '\z/', $match[2]) === 1 ? self::parseRule($match[2]) : [];
     }
     else {
       return [];
     }
-    if ($light === NULL || $light === [] || $dark === NULL) {
+    if ($light === NULL || $light === []) {
       return [];
     }
     $values = $light;
-    if ($dark !== []) {
+    if ($dark !== NULL && $dark !== []) {
       foreach (array_combine(self::ROLES, self::darkRoles()) as $role => $darkName) {
         $values[$darkName] = $dark[$role];
       }
@@ -167,11 +174,12 @@ final class WidgetTheme {
    * unreadable.
    *
    * @param string $declarations
-   *   The text between the braces of the rule.
+   *   The text between the braces of the rule, already held to the strict
+   *   grammar.
    *
    * @return array<string, string>|null
    *   Role => `#rrggbb`; empty when a role is absent; NULL when a name is
-   *   there twice (the body is refused).
+   *   there twice (the values of that mode are refused).
    */
   private static function parseRule(string $declarations): ?array {
     $seen = [];
