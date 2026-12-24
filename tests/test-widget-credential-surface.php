@@ -349,10 +349,27 @@ $check(
   'a light rule without one role refuses the whole body'
 );
 $check(
-  $theme::parse(str_replace('#202020', 'red', $good2)) === []
-  && $theme::parse(str_replace('#202020', '#FFFFFF', $good2)) === []
-  && $theme::parse(str_replace('}}', ';--cinatra-widget-surface:#303030}}', $good2)) === [],
-  'a dark value that is not #rrggbb, or a name twice in the dark rule, refuses the whole body'
+  $theme::parse(str_replace('#202020', 'red', $good2)) === $parsed
+  && $theme::parse(str_replace('#202020', '#FFFFFF', $good2)) === $parsed
+  && $theme::parse(str_replace('#202020', '#fff', $good2)) === $parsed
+  && $theme::parse(str_replace('#202020', 'rgb(0,0,0)', $good2)) === $parsed
+  && $theme::parse(str_replace('#202020', 'red</style><script>alert(1)</script>', $good2)) === $parsed,
+  'a dark value that is not #rrggbb keeps the light values and drops every dark value'
+);
+$check(
+  $theme::parse(str_replace('}}', ';--cinatra-widget-surface:#303030}}', $good2)) === $parsed,
+  'a name twice in the dark rule keeps the light values and drops every dark value'
+);
+$check(
+  $theme::parse(str_replace('#101010', 'red', $good2)) === []
+  && $theme::parse(str_replace("}\n@media", ";--cinatra-widget-surface:#303030}\n@media", $good2)) === [],
+  'a light value that is not #rrggbb, or a name twice in the light rule, still refuses the whole format 2 body'
+);
+$check(
+  $theme::parse($head2 . ':root{' . implode(';', $decls) . "}\n"
+    . "@media (prefers-color-scheme: dark){:root{}}\n") === $parsed
+  && $theme::parse(str_replace('}}', '}x{}}', $good2)) === [],
+  'an empty dark rule keeps the light values; a dark rule with a brace refuses the whole body'
 );
 $check(
   $theme::parse($head2 . ':root{' . implode(';', $decls) . "}\n") === []
@@ -431,6 +448,14 @@ $check(
   && str_contains($darkBlock, '#cw-fallback-error {') && str_contains($darkBlock, '#cw-fallback-error .cw-fe-close {')
   && str_contains($darkBlock, '#cw-fallback-error .cw-fe-msg {'),
   'the dark rule covers the button, its hover, the notice and its two inks'
+);
+// The other literals of the style sheet are the black of its box shadows.
+// They are not theme values; no other colour literal may appear.
+preg_match_all('/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\s*\(/i', $lightCss, $lightLits);
+preg_match_all('/box-shadow: (?:-?[0-9.]+(?:px)? ){2,4}rgba\(0, 0, 0, 0?\.[0-9]+\);/', $lightCss, $shadows);
+$check(
+  count($shadows[0]) === 2 && count($lightLits[0]) === 2,
+  'outside the dark rule the only colour literals are the black of the two box shadows'
 );
 $check(
   preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $lightCss) >= 8,
