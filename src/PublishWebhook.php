@@ -49,15 +49,17 @@ use Symfony\Component\HttpFoundation\RequestStack;
  *              exact bytes are signed and sent.
  * - IDEMPOTENCY: webhook-id is STABLE per publish event: it is derived from the
  *              instance id, node id, language, revision id and a random token
- *              drawn once when the node is published. A retried delivery
+ *              drawn when the event is captured. A retried delivery
  *              carries the same id, so the host's idempotency ledger dedupes
- *              it; publishing the same revision again draws a new token, so
+ *              it; publishing the same revision again has its own token, so
  *              that event is not mistaken for a retry. The host treats the id
  *              as opaque.
  *
- * COMMITTED STATE: a save only records that the node was published. Whether an
- * event is sent, and what it says, is decided after the root transaction has
- * committed, from the stored default revision (see deferEmitNodePublished()).
+ * COMMITTED STATE: an event reports the state its own transaction committed. It
+ * is captured inside that transaction, after each save of the node from the
+ * publish on, and the last capture that was not rolled back is sent after the
+ * commit (see deferEmitNodePublished()). A later transaction, of this or of
+ * another request, does not change it.
  *
  * SAFETY: emission is deferred to a shutdown callback so the transport can
  * never block or fail the node save itself (codex: a synchronous 4s POST
@@ -98,12 +100,15 @@ final class PublishWebhook {
   public const MARKER_COLLECTION = 'cinatra.publish_webhook';
 
   /**
-   * The tokens of the publishes in the open root transaction, in save order.
+   * The captures of the open root transaction, per node id, in save order.
    *
-   * Keyed by "node id:language". Static because every hook call builds its own
-   * emitter; the entry is taken out when the root transaction ends.
+   * Each has the key of its marker row, the language its save published (NULL
+   * when it published none) and, per language, the event to send (NULL when
+   * that translation is not published). A capture that failed is NULL. Static
+   * because every hook call builds its own emitter; the entry is taken out when
+   * the root transaction ends.
    *
-   * @var array<string, list<string>>
+   * @var array<int, list<array{marker: string, published: string|null, emissions: array<string, array{url: string, body: string, messageId: string, secret: string}|null>}|null>>
    */
   private static array $pending = [];
 
@@ -132,14 +137,20 @@ final class PublishWebhook {
   }
 
   /**
-   * Records a publish; its event is decided once the root transaction commits.
+   * Records a publish; its event is sent once the root transaction commits.
    *
    * Called for a save that moves the node into the published state. The save
-   * runs inside a transaction, so nothing about it is final yet. This writes a
-   * marker row in that same transaction: when a savepoint holding the save is
-   * rolled back, the marker goes with it. After the root transaction has
-   * committed, an event is sent only if a marker of the node is left and the
-   * stored default revision is published, and it is built from that revision.
+   * runs inside a transaction, so nothing about it is final yet:
+   * - This save and every later save or deletion of the node in the transaction
+   *   (recordSave()) captures the stored default revision, read back inside the
+   *   transaction. The last capture is the state that gets committed.
+   * - Each capture has a marker row written in the same transaction. When a
+   *   savepoint is rolled back, the markers of its captures go with it, and the
+   *   capture before it is the last one again.
+   * - After the commit (settle()) the last capture that still has its marker is
+   *   sent as it is, if a publish is among the captures left and that capture
+   *   is published. The page is not read again, so another transaction that
+   *   commits in between cannot change or remove the event.
    * Several publishes of a node in one transaction give one event.
    *
    * The network call happens in a shutdown callback, so the node save is never
@@ -156,72 +167,149 @@ final class PublishWebhook {
     }
     $nid = (int) $node->id();
     $langcode = $node->language()->getId();
-    $token = bin2hex(random_bytes(16));
     if (!$this->database->inTransaction()) {
-      $this->queueCommitted($nid, $langcode, $token);
+      $this->queue($this->storedEmissions($nid, [$langcode], bin2hex(random_bytes(16)))[$langcode]);
       return;
     }
-    $this->markers($this->database)->set($token, TRUE);
-    self::$pending[$nid . ':' . $langcode][] = $token;
-    $this->database->transactionManager()->addPostTransactionCallback(function (bool $committed) use ($nid, $langcode): void {
-      $this->settle($nid, $langcode, $committed);
+    $this->database->transactionManager()->addPostTransactionCallback(function (bool $committed) use ($nid): void {
+      $this->settle($nid, $committed);
     });
+    $this->capture($nid, $langcode);
   }
 
   /**
-   * Decides the event of a node when the root transaction has ended.
+   * Captures a save or deletion that follows a publish in the transaction.
    *
-   * Runs once per recorded publish; the first run takes all tokens of the node
-   * and the later ones find none.
+   * A no-op when the open transaction has not published the node.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The node that was saved or deleted.
    */
-  private function settle(int $nid, string $langcode, bool $committed): void {
-    $key = $nid . ':' . $langcode;
-    $tokens = self::$pending[$key] ?? [];
-    unset(self::$pending[$key]);
-    if (!$committed || $tokens === [] || $this->database === NULL) {
+  public function recordSave(NodeInterface $node): void {
+    $nid = (int) $node->id();
+    if (isset(self::$pending[$nid]) && $this->database?->inTransaction()) {
+      $this->capture($nid, NULL);
+    }
+  }
+
+  /**
+   * Captures the stored state of a node and marks the capture.
+   */
+  private function capture(int $nid, ?string $published): void {
+    if ($this->database === NULL) {
       return;
     }
-    $markers = $this->markers($this->database);
-    $kept = array_keys($markers->getMultiple($tokens));
-    if ($kept === []) {
-      return;
-    }
-    $this->queueCommitted($nid, $langcode, end($kept));
+    $langcodes = array_column(array_filter(self::$pending[$nid] ?? []), 'published');
+    $langcodes[] = $published;
     try {
-      $markers->deleteMultiple($kept);
+      $token = bin2hex(random_bytes(16));
+      $emissions = $this->storedEmissions($nid, array_values(array_unique(array_filter($langcodes))), $token);
+      $this->markers($this->database)->set($token, TRUE);
+      self::$pending[$nid][] = [
+        'marker' => $token,
+        'published' => $published,
+        'emissions' => $emissions,
+      ];
     }
     catch (\Throwable) {
-      // A leftover marker is inert: only the request that wrote it reads it.
+      // The state is unknown from here on, so settle() sends nothing.
+      self::$pending[$nid][] = NULL;
     }
   }
 
   /**
-   * Queues the event of a publish from the stored default revision.
+   * Queues the event of a node when the root transaction has ended.
    *
-   * Queues nothing when the node or its translation is gone or not published.
+   * Runs once per recorded publish; the first run takes all captures of the
+   * node and the later ones find none. The save is over, so nothing may be
+   * thrown here: it would report a committed save as failed.
    */
-  private function queueCommitted(int $nid, string $langcode, string $token): void {
-    if ($this->entityTypeManager === NULL) {
+  private function settle(int $nid, bool $committed): void {
+    $captures = self::$pending[$nid] ?? [];
+    unset(self::$pending[$nid]);
+    if (!$committed || $captures === [] || $this->database === NULL) {
+      return;
+    }
+    $complete = array_values(array_filter($captures));
+    if (count($complete) !== count($captures)) {
+      $this->logger->warning('Cinatra publish webhook skipped: the published page could not be read.');
+    }
+    if ($complete === []) {
       return;
     }
     try {
-      // The query names the default revision, and loadRevision() reads it from
-      // the tables: no entity cache is involved, which could still hold values
-      // of a rolled-back save.
-      $storage = $this->entityTypeManager->getStorage('node');
-      $ids = $storage->getQuery()->accessCheck(FALSE)->condition('nid', $nid)->execute();
-      $stored = $ids === [] ? NULL : $storage->loadRevision(array_key_first($ids));
-      if (!$stored instanceof NodeInterface || !$stored->hasTranslation($langcode)) {
+      // Read with a query of its own: the key-value store reports a failed
+      // read as "no rows", which would drop the event without a trace.
+      $left = $this->database->select('key_value', 'k')
+        ->fields('k', ['name'])
+        ->condition('collection', self::MARKER_COLLECTION)
+        ->condition('name', array_column($complete, 'marker'), 'IN')
+        ->execute()
+        ->fetchCol();
+      $kept = array_values(array_filter($complete, static fn (array $capture): bool => in_array($capture['marker'], $left, TRUE)));
+      if ($kept === []) {
         return;
       }
-      $stored = $stored->getTranslation($langcode);
-      $emission = $stored->isPublished() ? $this->buildEmission($stored, $token) : NULL;
+      if (count($complete) === count($captures)) {
+        $last = $kept[count($kept) - 1];
+        foreach (array_unique(array_filter(array_column($kept, 'published'))) as $langcode) {
+          $this->queue($last['emissions'][$langcode] ?? NULL);
+        }
+      }
+      $this->markers($this->database)->deleteMultiple($left);
     }
     catch (\Throwable) {
-      // The save is committed; nothing here may surface into it.
-      $this->logger->warning('Cinatra publish webhook skipped: the published page could not be read.');
-      return;
+      // Fixed text only. A marker that stays is inert: only the request that
+      // wrote it reads it.
+      $this->logger->warning('Cinatra publish webhook: the publish markers could not be read or removed.');
     }
+  }
+
+  /**
+   * Builds the events of a node from its stored default revision.
+   *
+   * @param int $nid
+   *   The node id.
+   * @param list<string> $langcodes
+   *   The languages to report.
+   * @param string $token
+   *   The random token of the capture; part of the message ids.
+   *
+   * @return array<string, array{url: string, body: string, messageId: string, secret: string}|null>
+   *   Per language the event, or NULL when the node or its translation is gone
+   *   or not published.
+   */
+  private function storedEmissions(int $nid, array $langcodes, string $token): array {
+    $emissions = array_fill_keys($langcodes, NULL);
+    $storage = $this->entityTypeManager?->getStorage('node');
+    if ($storage === NULL) {
+      return $emissions;
+    }
+    // The query names the default revision. The caches are cleared before the
+    // read, so it returns what this transaction stored, and after it, so a
+    // revision that is rolled back later does not stay in them.
+    $storage->resetCache([$nid]);
+    $ids = $storage->getQuery()->accessCheck(FALSE)->condition('nid', $nid)->execute();
+    $stored = $ids === [] ? NULL : $storage->loadRevision(array_key_first($ids));
+    $storage->resetCache([$nid]);
+    if (!$stored instanceof NodeInterface) {
+      return $emissions;
+    }
+    foreach ($langcodes as $langcode) {
+      if ($stored->hasTranslation($langcode) && $stored->getTranslation($langcode)->isPublished()) {
+        $emissions[$langcode] = $this->buildEmission($stored->getTranslation($langcode), $token);
+      }
+    }
+    return $emissions;
+  }
+
+  /**
+   * Queues an event to be sent at request shutdown.
+   *
+   * @param array{url: string, body: string, messageId: string, secret: string}|null $emission
+   *   The event, or NULL for none.
+   */
+  private function queue(?array $emission): void {
     if ($emission === NULL) {
       return;
     }
@@ -262,7 +350,7 @@ final class PublishWebhook {
    * @param \Drupal\node\NodeInterface $node
    *   The published node, as stored.
    * @param string $publishToken
-   *   The random token drawn for this publish; part of the message id.
+   *   The random token drawn for this event; part of the message id.
    *
    * @return array{url: string, body: string, messageId: string, secret: string}|null
    *   The delivery inputs, or NULL when emission is not configured/possible.

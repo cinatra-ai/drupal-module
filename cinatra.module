@@ -263,20 +263,36 @@ function cinatra_node_insert(NodeInterface $node): void {
  * WordPress plugin's transition_post_status guard.
  */
 function cinatra_node_update(NodeInterface $node): void {
-  if (!$node->isPublished()) {
-    return;
-  }
   // The pre-save revision: Drupal >=11.2 exposes getOriginal(); older cores
   // carry the ->original property. Either way, absence means "treat as a
   // fresh publish" (never silently drop a legitimate publish).
   $original = method_exists($node, 'getOriginal')
     ? $node->getOriginal()
     : ($node->original ?? NULL);
-  if ($original instanceof NodeInterface && $original->isPublished()) {
-    return;
-  }
+  $was_published = $original instanceof NodeInterface && $original->isPublished();
   try {
-    PublishWebhook::fromContainer()->deferEmitNodePublished($node);
+    $webhook = PublishWebhook::fromContainer();
+    if ($node->isPublished() && !$was_published) {
+      $webhook->deferEmitNodePublished($node);
+    }
+    else {
+      // The save may follow a publish in the same transaction.
+      $webhook->recordSave($node);
+    }
+  }
+  catch (\Throwable) {
+    // Quiet by design (see cinatra_node_insert()).
+  }
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_delete() for node entities.
+ *
+ * A page published and deleted in the same transaction was never public.
+ */
+function cinatra_node_delete(NodeInterface $node): void {
+  try {
+    PublishWebhook::fromContainer()->recordSave($node);
   }
   catch (\Throwable) {
     // Quiet by design (see cinatra_node_insert()).

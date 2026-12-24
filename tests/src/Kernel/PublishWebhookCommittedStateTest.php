@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\cinatra\Kernel;
 
+use Drupal\Core\Logger\RfcLoggerTrait;
 use Drupal\KernelTests\KernelTestBase;
+use Drupal\language\Entity\ConfigurableLanguage;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\node\NodeInterface;
@@ -13,6 +15,7 @@ use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
+use Psr\Log\LoggerInterface;
 
 /**
  * The publish webhook is decided and built from the committed state.
@@ -28,7 +31,7 @@ final class PublishWebhookCommittedStateTest extends KernelTestBase {
    * {@inheritdoc}
    */
   protected static $modules = [
-    'system', 'user', 'field', 'text', 'filter', 'node', 'cinatra',
+    'system', 'user', 'field', 'text', 'filter', 'node', 'language', 'cinatra',
   ];
 
   /**
@@ -188,7 +191,7 @@ final class PublishWebhookCommittedStateTest extends KernelTestBase {
   /**
    * A page created published, and a plain publish, each send one event.
    *
-   * A published page's edit, a rolled-back root and a deleted page send none.
+   * A published page's edit and a rolled-back root send none.
    */
   public function testUnchangedCases(): void {
     $node = Node::create(['type' => 'plain', 'title' => 'New page', 'status' => 1]);
@@ -212,6 +215,103 @@ final class PublishWebhookCommittedStateTest extends KernelTestBase {
   }
 
   /**
+   * A page published and deleted in one transaction sends nothing.
+   */
+  public function testPublishThenDeleteSendsNothing(): void {
+    $node = $this->draft();
+    $root = $this->container->get('database')->startTransaction();
+    $this->publish($node);
+    $node->delete();
+    unset($root);
+    $this->assertNull(Node::load($node->id()));
+    $this->assertSame([], $this->sent());
+  }
+
+  /**
+   * An unpublish that another request commits next does not drop the event.
+   */
+  public function testLaterUnpublishDoesNotDropTheEvent(): void {
+    $node = $this->draft();
+    $root = $this->container->get('database')->startTransaction();
+    $this->commitRightAfter($node, ['status' => 0]);
+    $this->publish($node);
+    unset($root);
+    $this->assertFalse($this->stored($node)->isPublished());
+    $this->assertSame(['Draft'], array_column($this->sent(), 'title'));
+  }
+
+  /**
+   * A publication that another request commits next is not reported here.
+   */
+  public function testLaterPublicationIsNotReportedAsThisOne(): void {
+    $node = $this->draft();
+    $root = $this->container->get('database')->startTransaction();
+    $this->commitRightAfter($node, ['title' => 'Second publication']);
+    $this->publish($node);
+    unset($root);
+    $this->assertSame('Second publication', $this->stored($node)->label());
+    $this->assertSame(['Draft'], array_column($this->sent(), 'title'));
+  }
+
+  /**
+   * A failed read of the markers is logged and leaves the save alone.
+   */
+  public function testFailedMarkerReadIsLogged(): void {
+    $logger = new class() implements LoggerInterface {
+      use RfcLoggerTrait;
+
+      /**
+       * The messages of the module's channel.
+       *
+       * @var string[]
+       */
+      public array $messages = [];
+
+      /**
+       * {@inheritdoc}
+       */
+      public function log($level, string|\Stringable $message, array $context = []): void {
+        if (($context['channel'] ?? '') === 'cinatra') {
+          $this->messages[] = (string) $message;
+        }
+      }
+
+    };
+    $this->container->get('logger.factory')->addLogger($logger);
+    $node = $this->draft();
+    $database = $this->container->get('database');
+    $root = $database->startTransaction();
+    $database->transactionManager()->addPostTransactionCallback(static function () use ($database): void {
+      $database->schema()->renameTable('key_value', 'key_value_gone');
+    });
+    $this->publish($node);
+    $later = FALSE;
+    $database->transactionManager()->addPostTransactionCallback(static function () use (&$later): void {
+      $later = TRUE;
+    });
+    unset($root);
+    $this->assertTrue($later, 'The callbacks after the failed read still run.');
+    $this->assertTrue($this->stored($node)->isPublished());
+    $this->assertSame([], $this->sent());
+    $this->assertSame(['Cinatra publish webhook: the publish markers could not be read or removed.'], $logger->messages);
+  }
+
+  /**
+   * A save through another translation still updates the published one's event.
+   */
+  public function testPublishedTranslationIsReportedAsCommitted(): void {
+    ConfigurableLanguage::createFromLangcode('fr')->save();
+    $node = $this->draft();
+    $node->addTranslation('fr', ['title' => 'Brouillon', 'status' => 0])->save();
+    $root = $this->container->get('database')->startTransaction();
+    $node->getTranslation('fr')->setPublished()->save();
+    $node->getTranslation('fr')->setTitle('Titre final');
+    $node->getUntranslated()->save();
+    unset($root);
+    $this->assertSame(['Titre final'], array_column($this->sent(), 'title'));
+  }
+
+  /**
    * No publish marker is left behind once the transaction has ended.
    */
   public function testNoMarkerIsLeft(): void {
@@ -230,6 +330,27 @@ final class PublishWebhookCommittedStateTest extends KernelTestBase {
     $node = Node::create(['type' => 'plain', 'title' => 'Draft', 'status' => 0]);
     $node->save();
     return $node;
+  }
+
+  /**
+   * Changes the stored page right after the open transaction has committed.
+   *
+   * Stands for another request whose transaction commits before this one's
+   * callbacks run. Call it before the publish, so that it runs first.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The page.
+   * @param array<string, int|string> $values
+   *   The column values to store.
+   */
+  private function commitRightAfter(NodeInterface $node, array $values): void {
+    $database = $this->container->get('database');
+    $database->transactionManager()->addPostTransactionCallback(static function () use ($database, $node, $values): void {
+      foreach (['node_field_data', 'node_field_revision'] as $table) {
+        $database->update($table)->fields($values)->condition('nid', $node->id())->execute();
+      }
+      \Drupal::entityTypeManager()->getStorage('node')->resetCache([$node->id()]);
+    });
   }
 
   /**
