@@ -35,10 +35,10 @@ use GuzzleHttp\Exception\GuzzleException;
  * there is no dark value, and the dark chrome shows the stock dark values.
  *
  * THE OPTIONAL ROLES. The instance adds the ring, the ring halo, the panel
- * edge and the halo over the header in format 2 (OPTIONAL_ROLES). An
- * instance released before them sends none, and the theme still applies. The
- * focus and the panel edge then show the stock neutral values of the style
- * sheet and the script.
+ * edge, the halo and the hover over the header in format 2
+ * (OPTIONAL_ROLES). An instance released before them sends none, and the
+ * theme still applies. The focus, the header hover and the panel edge then
+ * show the stock neutral values of the style sheet and the script.
  */
 final class WidgetTheme {
 
@@ -105,6 +105,7 @@ final class WidgetTheme {
     '--cinatra-widget-ring-halo',
     '--cinatra-widget-edge',
     '--cinatra-widget-ring-halo-header',
+    '--cinatra-widget-hover-header',
   ];
 
   /**
