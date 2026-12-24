@@ -7,6 +7,10 @@
 
 declare(strict_types=1);
 
+use Drupal\cinatra\PublishWebhook;
+use Drupal\Component\Serialization\PhpSerialize;
+use Drupal\Core\KeyValueStore\DatabaseStorage;
+
 /**
  * Implements hook_install().
  *
@@ -67,4 +71,6 @@ function cinatra_uninstall(): void {
   foreach (['cinatra.settings', 'cinatra_widget.settings'] as $name) {
     $config_factory->getEditable($name)->delete();
   }
+  // Publish markers left by a request that ended between commit and send.
+  (new DatabaseStorage(PublishWebhook::MARKER_COLLECTION, new PhpSerialize(), \Drupal::database()))->deleteAll();
 }

@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Drupal\cinatra;
 
+use Drupal\Component\Serialization\PhpSerialize;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\KeyValueStore\DatabaseStorage;
 use Drupal\node\NodeInterface;
 use GuzzleHttp\ClientInterface;
 use Psr\Log\LoggerInterface;
@@ -44,9 +47,17 @@ use Symfony\Component\HttpFoundation\RequestStack;
  *              $node->id(), exactly as the WordPress plugin casts
  *              (int) $post->ID. The body is JSON-encoded ONCE and the same
  *              exact bytes are signed and sent.
- * - IDEMPOTENCY: webhook-id is STABLE per publish event (derived from the
- *              instance id + node id + revision id) so a retried delivery
- *              carries the same id and the host's idempotency ledger dedupes.
+ * - IDEMPOTENCY: webhook-id is STABLE per publish event: it is derived from the
+ *              instance id, node id, language, revision id and a random token
+ *              drawn once when the node is published. A retried delivery
+ *              carries the same id, so the host's idempotency ledger dedupes
+ *              it; publishing the same revision again draws a new token, so
+ *              that event is not mistaken for a retry. The host treats the id
+ *              as opaque.
+ *
+ * COMMITTED STATE: a save only records that the node was published. Whether an
+ * event is sent, and what it says, is decided after the root transaction has
+ * committed, from the stored default revision (see deferEmitNodePublished()).
  *
  * SAFETY: emission is deferred to a shutdown callback so the transport can
  * never block or fail the node save itself (codex: a synchronous 4s POST
@@ -81,12 +92,28 @@ final class PublishWebhook {
    */
   private const TIMEOUT_SECONDS = 4;
 
+  /**
+   * The key-value collection of the publish markers.
+   */
+  public const MARKER_COLLECTION = 'cinatra.publish_webhook';
+
+  /**
+   * The tokens of the publishes in the open root transaction, in save order.
+   *
+   * Keyed by "node id:language". Static because every hook call builds its own
+   * emitter; the entry is taken out when the root transaction ends.
+   *
+   * @var array<string, list<string>>
+   */
+  private static array $pending = [];
+
   public function __construct(
     private readonly ClientInterface $httpClient,
     private readonly ConfigFactoryInterface $configFactory,
     private readonly LoggerInterface $logger,
     private readonly RequestStack $requestStack,
     private readonly ?Connection $database = NULL,
+    private readonly ?EntityTypeManagerInterface $entityTypeManager = NULL,
   ) {
   }
 
@@ -100,44 +127,127 @@ final class PublishWebhook {
       \Drupal::logger('cinatra'),
       \Drupal::requestStack(),
       \Drupal::database(),
+      \Drupal::entityTypeManager(),
     );
   }
 
   /**
-   * Defers a node-published emission to request shutdown.
+   * Records a publish; its event is decided once the root transaction commits.
    *
-   * The emission payload/target/key material is captured NOW (the entity may
-   * be mutated later in the request), but the network call happens in a
-   * shutdown callback so the node save is never transport-blocked. Inside a
-   * database transaction it is registered only once that transaction has
-   * committed. A quiet no-op when the connection is not fully configured.
+   * Called for a save that moves the node into the published state. The save
+   * runs inside a transaction, so nothing about it is final yet. This writes a
+   * marker row in that same transaction: when a savepoint holding the save is
+   * rolled back, the marker goes with it. After the root transaction has
+   * committed, an event is sent only if a marker of the node is left and the
+   * stored default revision is published, and it is built from that revision.
+   * Several publishes of a node in one transaction give one event.
+   *
+   * The network call happens in a shutdown callback, so the node save is never
+   * transport-blocked. A quiet no-op when the connection is not fully
+   * configured.
    *
    * @param \Drupal\node\NodeInterface $node
    *   The node that just transitioned into the published state.
    */
   public function deferEmitNodePublished(NodeInterface $node): void {
-    $emission = $this->buildEmission($node);
+    // fromContainer() always passes the database and the entity type manager.
+    if ($this->database === NULL || $this->entityTypeManager === NULL || !$this->isConfigured()) {
+      return;
+    }
+    $nid = (int) $node->id();
+    $langcode = $node->language()->getId();
+    $token = bin2hex(random_bytes(16));
+    if (!$this->database->inTransaction()) {
+      $this->queueCommitted($nid, $langcode, $token);
+      return;
+    }
+    $this->markers($this->database)->set($token, TRUE);
+    self::$pending[$nid . ':' . $langcode][] = $token;
+    $this->database->transactionManager()->addPostTransactionCallback(function (bool $committed) use ($nid, $langcode): void {
+      $this->settle($nid, $langcode, $committed);
+    });
+  }
+
+  /**
+   * Decides the event of a node when the root transaction has ended.
+   *
+   * Runs once per recorded publish; the first run takes all tokens of the node
+   * and the later ones find none.
+   */
+  private function settle(int $nid, string $langcode, bool $committed): void {
+    $key = $nid . ':' . $langcode;
+    $tokens = self::$pending[$key] ?? [];
+    unset(self::$pending[$key]);
+    if (!$committed || $tokens === [] || $this->database === NULL) {
+      return;
+    }
+    $markers = $this->markers($this->database);
+    $kept = array_keys($markers->getMultiple($tokens));
+    if ($kept === []) {
+      return;
+    }
+    $this->queueCommitted($nid, $langcode, end($kept));
+    try {
+      $markers->deleteMultiple($kept);
+    }
+    catch (\Throwable) {
+      // A leftover marker is inert: only the request that wrote it reads it.
+    }
+  }
+
+  /**
+   * Queues the event of a publish from the stored default revision.
+   *
+   * Queues nothing when the node or its translation is gone or not published.
+   */
+  private function queueCommitted(int $nid, string $langcode, string $token): void {
+    if ($this->entityTypeManager === NULL) {
+      return;
+    }
+    try {
+      // The query names the default revision, and loadRevision() reads it from
+      // the tables: no entity cache is involved, which could still hold values
+      // of a rolled-back save.
+      $storage = $this->entityTypeManager->getStorage('node');
+      $ids = $storage->getQuery()->accessCheck(FALSE)->condition('nid', $nid)->execute();
+      $stored = $ids === [] ? NULL : $storage->loadRevision(array_key_first($ids));
+      if (!$stored instanceof NodeInterface || !$stored->hasTranslation($langcode)) {
+        return;
+      }
+      $stored = $stored->getTranslation($langcode);
+      $emission = $stored->isPublished() ? $this->buildEmission($stored, $token) : NULL;
+    }
+    catch (\Throwable) {
+      // The save is committed; nothing here may surface into it.
+      $this->logger->warning('Cinatra publish webhook skipped: the published page could not be read.');
+      return;
+    }
     if ($emission === NULL) {
       return;
     }
-    $register = function () use ($emission): void {
-      drupal_register_shutdown_function(function () use ($emission): void {
-        $this->send($emission);
-      });
-    };
-    // An event is emitted only for a committed save. Inside a transaction the
-    // send is registered when the root transaction ends, and only if it
-    // committed; a rolled-back save never reports a publish.
-    // fromContainer() always passes the site database.
-    if ($this->database !== NULL && $this->database->inTransaction()) {
-      $this->database->transactionManager()->addPostTransactionCallback(static function (bool $committed) use ($register): void {
-        if ($committed) {
-          $register();
-        }
-      });
-      return;
-    }
-    $register();
+    drupal_register_shutdown_function(function () use ($emission): void {
+      $this->send($emission);
+    });
+  }
+
+  /**
+   * Returns the store of the publish markers.
+   *
+   * Always the database, on the connection of the node save, whatever backend
+   * the site uses for key-value data: a marker must roll back with its save.
+   */
+  private function markers(Connection $database): DatabaseStorage {
+    return new DatabaseStorage(self::MARKER_COLLECTION, new PhpSerialize(), $database);
+  }
+
+  /**
+   * Whether the instance URL, the signing secret and the binding id are set.
+   */
+  private function isConfigured(): bool {
+    $config = $this->configFactory->get('cinatra.settings');
+    return rtrim((string) $config->get('cinatra_url'), '/') !== ''
+      && (string) $config->get('webhook_secret') !== ''
+      && (string) $config->get('webhook_binding_id') !== '';
   }
 
   /**
@@ -150,19 +260,21 @@ final class PublishWebhook {
    * configuration means "webhooks not provisioned".
    *
    * @param \Drupal\node\NodeInterface $node
-   *   The published node.
+   *   The published node, as stored.
+   * @param string $publishToken
+   *   The random token drawn for this publish; part of the message id.
    *
    * @return array{url: string, body: string, messageId: string, secret: string}|null
    *   The delivery inputs, or NULL when emission is not configured/possible.
    */
-  public function buildEmission(NodeInterface $node): ?array {
+  public function buildEmission(NodeInterface $node, string $publishToken): ?array {
+    if (!$this->isConfigured()) {
+      return NULL;
+    }
     $config = $this->configFactory->get('cinatra.settings');
     $configUrl = rtrim((string) $config->get('cinatra_url'), '/');
     $secret = (string) $config->get('webhook_secret');
     $bindingId = (string) $config->get('webhook_binding_id');
-    if ($configUrl === '' || $secret === '' || $bindingId === '') {
-      return NULL;
-    }
 
     // The site origin the payload reports (schema-required). Prefer the
     // current request; absent one (e.g. drush), fall back to the canonical
@@ -210,13 +322,18 @@ final class PublishWebhook {
       return NULL;
     }
 
-    // STABLE per publish event (instance + node + revision): a retried
-    // delivery of the same event carries the same webhook-id, so the host's
-    // idempotency ledger dedupes; a LATER publish event (new revision) gets a
-    // fresh id. Non-secret inputs only.
-    $instanceId = (string) $config->get('instance_id');
-    $revisionId = (string) ($node->getRevisionId() ?? $node->getChangedTime());
-    $messageId = 'drupal-' . hash('sha256', $instanceId . ':' . $node->id() . ':' . $revisionId);
+    // STABLE per publish event: a retried delivery of the same event carries
+    // the same webhook-id, so the host's idempotency ledger dedupes. The token
+    // tells apart two publishes of the SAME revision (unpublish and publish
+    // again in place), which the changed time cannot when both happen in one
+    // second. Non-secret inputs only.
+    $messageId = 'drupal-' . hash('sha256', implode(':', [
+      (string) $config->get('instance_id'),
+      $node->id(),
+      $node->language()->getId(),
+      $node->getRevisionId(),
+      $publishToken,
+    ]));
 
     $base = ServerBase::resolve($configUrl, $this->logger);
     return [

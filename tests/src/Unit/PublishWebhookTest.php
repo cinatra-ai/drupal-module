@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\Tests\cinatra\Unit;
 
 use Drupal\cinatra\PublishWebhook;
+use Drupal\Core\Language\LanguageInterface;
 use Drupal\node\NodeInterface;
 use Drupal\Tests\UnitTestCase;
 use GuzzleHttp\ClientInterface;
@@ -115,7 +116,7 @@ final class PublishWebhookTest extends UnitTestCase {
     $node = $this->createMock(NodeInterface::class);
     // The node must not even be inspected when configuration is incomplete.
     $node->expects($this->never())->method('id');
-    $this->assertNull($emitter->buildEmission($node));
+    $this->assertNull($emitter->buildEmission($node, 'token-1'));
   }
 
   /**
@@ -181,7 +182,11 @@ final class PublishWebhookTest extends UnitTestCase {
     // failure as "omit the optional url field".
     $node->method('toUrl')->willThrowException(new \RuntimeException('no container'));
 
-    $emission = $emitter->buildEmission($node);
+    $language = $this->createMock(LanguageInterface::class);
+    $language->method('getId')->willReturn('en');
+    $node->method('language')->willReturn($language);
+
+    $emission = $emitter->buildEmission($node, 'token-1');
     $this->assertNotNull($emission);
     $this->assertSame(
       'https://cinatra.example.com/webhook/cinatra-ai/drupal-mcp-connector/node-published/bnd_opaque-123',
@@ -196,10 +201,14 @@ final class PublishWebhookTest extends UnitTestCase {
     $this->assertSame('https://news.example.com', $payload['siteUrl']);
     $this->assertArrayNotHasKey('url', $payload);
     $this->assertNotEmpty($payload['issuedAt']);
-    // The idempotency id is STABLE per (instance, node, revision).
-    $again = $emitter->buildEmission($node);
+    // The idempotency id is STABLE for one publish, and differs for another
+    // publish of the same revision.
+    $again = $emitter->buildEmission($node, 'token-1');
     $this->assertNotNull($again);
     $this->assertSame($emission['messageId'], $again['messageId']);
+    $republished = $emitter->buildEmission($node, 'token-2');
+    $this->assertNotNull($republished);
+    $this->assertNotSame($emission['messageId'], $republished['messageId']);
     $this->assertStringStartsWith('drupal-', $emission['messageId']);
     // The secret rides internally to the shutdown sender, never the payload.
     $this->assertStringNotContainsString(self::VECTOR_SECRET, $emission['body']);
