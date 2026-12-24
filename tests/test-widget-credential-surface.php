@@ -453,17 +453,30 @@ $check(
 );
 $check(
   str_contains($darkBlock, '#cw-fallback-btn {') && str_contains($darkBlock, '#cw-fallback-btn:hover {')
+  && str_contains($darkBlock, '#cw-fallback-btn:focus-visible {')
   && str_contains($darkBlock, '#cw-fallback-error {') && str_contains($darkBlock, '#cw-fallback-error .cw-fe-close {')
+  && str_contains($darkBlock, '#cw-fallback-error .cw-fe-close:hover {')
+  && str_contains($darkBlock, '#cw-fallback-error .cw-fe-close:focus-visible {')
   && str_contains($darkBlock, '#cw-fallback-error .cw-fe-msg {'),
-  'the dark rule covers the button, its hover, the notice and its two inks'
+  'the dark rule covers the button (at rest, on hover, its focus ring), the notice, its close control (at rest, on hover, its focus ring) and its message'
 );
-// The other literals of the style sheet are the black of its box shadows.
-// They are not theme values; no other colour literal may appear.
+// The notice close and the header close of the widget are one ghost icon
+// Button: on hover both take the hover ground and the hover ink.
+$hoverDecls = "background-color: var(--cinatra-widget-hover, ButtonFace);\n  color: var(--cinatra-widget-hover-foreground, ButtonText);";
+$widgetJs = (string) file_get_contents($root . '/js/cinatra-widget.js');
+$check(
+  str_contains($lightCss, "#cw-fallback-error .cw-fe-close:hover {\n  " . $hoverDecls . "\n}")
+  && str_contains($widgetJs, "'.cw-close:hover { background-color: var(--cinatra-widget-hover, ButtonFace); color: var(--cinatra-widget-hover-foreground, ButtonText); }',"),
+  'the notice close on hover takes the same roles as the header close on hover'
+);
+// The other literal of the style sheet is the black of the notice shadow
+// (the Toast shadow). It is not a theme value; no other colour literal may
+// appear. The fallback button has no shadow: it is the outline icon Button.
 preg_match_all('/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\s*\(/i', $lightCss, $lightLits);
 preg_match_all('/box-shadow: (?:-?[0-9.]+(?:px)? ){2,4}rgba\(0, 0, 0, 0?\.[0-9]+\);/', $lightCss, $shadows);
 $check(
-  count($shadows[0]) === 2 && count($lightLits[0]) === 2,
-  'outside the dark rule the only colour literals are the black of the two box shadows'
+  count($shadows[0]) === 1 && count($lightLits[0]) === 1,
+  'outside the dark rule the only colour literal is the black of the notice shadow'
 );
 $check(
   preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $lightCss) >= 8,
