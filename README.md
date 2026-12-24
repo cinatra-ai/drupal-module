@@ -105,7 +105,11 @@ over the per-site secret the connect exchange provisions. Unlike the
 WordPress plugin (whose in-field fleet keeps a legacy HMAC bridge), the
 Drupal module signs Standard-Webhooks from day one — there is no legacy arm.
 Emission is deferred to request shutdown, so saving a node is never blocked
-by webhook delivery.
+by webhook delivery. An event reports the page as the database transaction
+of the publish committed it: a publish that was rolled back, or undone in the
+same transaction, sends nothing, and a later change does not alter the event.
+Each publish has its own `webhook-id`, also when the same revision is published
+again.
 
 ## Development
 
