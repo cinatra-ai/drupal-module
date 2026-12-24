@@ -34,10 +34,10 @@ use GuzzleHttp\Exception\GuzzleException;
  * (prefers-color-scheme), so this server needs no media query. With format 1
  * there is no dark value, and the dark chrome shows the stock dark values.
  *
- * THE RING (optional). The instance adds the ring role in format 2. It is the
- * one optional role (OPTIONAL_ROLES): an instance released before it sends no
- * ring, and the theme still applies. Each focus ring then shows the stock
- * neutral ring of the style sheet and the script.
+ * THE OPTIONAL ROLES. The instance adds the ring, the ring halo and the panel
+ * edge in format 2 (OPTIONAL_ROLES). An instance released before them sends
+ * none, and the theme still applies. The focus and the panel edge then show
+ * the stock neutral values of the style sheet and the script.
  */
 final class WidgetTheme {
 
@@ -101,6 +101,8 @@ final class WidgetTheme {
    */
   public const OPTIONAL_ROLES = [
     '--cinatra-widget-ring',
+    '--cinatra-widget-ring-halo',
+    '--cinatra-widget-edge',
   ];
 
   /**
@@ -157,7 +159,7 @@ final class WidgetTheme {
    * The dark values follow the same rule on their own. A dark rule that does
    * not hold each required role once as `#rrggbb` (a value of another
    * notation, a name twice, a required role absent) drops every dark value,
-   * and the light values stay. The ring is optional in each mode.
+   * and the light values stay. Each mode may leave out an optional role.
    * The dark chrome then shows the stock dark values. The dark rule holds no
    * brace and no line end, so the grammar of the body stays anchored.
    *
@@ -213,8 +215,8 @@ final class WidgetTheme {
    * A name this module does not know is left out, so the instance can add a
    * role. The values of one mode apply whole or not at all, because a ground
    * of the theme with an ink of the fallback (or the reverse) can be
-   * unreadable. An optional role (the ring) is taken when it is there; a rule
-   * without it still applies.
+   * unreadable. An optional role (ring, halo, edge) is taken when it is
+   * there; a rule without it still applies.
    *
    * @param string $declarations
    *   The text between the braces of the rule, already held to the strict
@@ -263,8 +265,8 @@ final class WidgetTheme {
    * gives '': the theme applies whole or not at all, whatever the cache
    * holds. The dark names follow the same rule on their own: one bad dark
    * value drops every dark value, and the light values stay. An optional role
-   * (the ring) that is absent or not such a value is left out alone; the dark
-   * ring is printed only with the dark values.
+   * (ring, halo, edge) that is absent or not such a value is left out
+   * alone; the dark optional roles are printed only with the dark values.
    *
    * @param array<mixed> $values
    *   The map that read() or parse() gave.
