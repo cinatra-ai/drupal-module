@@ -99,31 +99,35 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Both ends of the module's declared support, explicitly. composer.json
+        # Every Drupal major that can be installed here and that this suite
+        # runs on. That is less than the module declares: composer.json
         # requires "drupal/core: ^10.3 || ^11 || ^12" and "php: >=8.1", and
         # cinatra.info.yml declares core_version_requirement ^10.3 || ^11 || ^12.
         #
-        # There is no ^12 row: Drupal 12 has no release yet, so
-        # drupal/core-recommended:^12 does not resolve and a row for it could
-        # only ever be a permanently red or permanently skipped entry. Add the
-        # row when core 12 ships; the declared support range needs no change.
-        #
-        # The floor row pins the oldest declared PHP against the oldest
-        # declared major, but NOT against 10.3 itself: Composer refuses to
-        # install a package with a known security advisory, and every 10.3.x
-        # release carries several (the branch is end-of-life). Installing an
+        # There is no ^10 row: Drupal 10 reached its end of life in December
+        # 2026. Every release of it carries a security advisory and none will
+        # be fixed, so Composer refuses to install it. Installing an
         # advisory-bearing core to satisfy a matrix label would be the wrong
-        # trade. "^10" resolves to the newest security-supported 10.x, which
-        # still runs on PHP 8.1, so the floor of the PHP range is covered.
+        # trade.
+        #
+        # There is no ^12 row yet, for two reasons. The released drupal/core
+        # 12 package leaves out core/tests, so the fixture below, which
+        # installs packages with --prefer-dist, has no test bootstrap: core 12
+        # must be installed from source. And the test classes do not run under
+        # core 12 yet: its PHPUnit 12 reads no doc-comment annotations, which
+        # they use for data providers, and its KernelTestBase requires the
+        # attribute #[RunTestsInSeparateProcesses] and register() with a void
+        # return type. Add the row when the tests meet that.
+        #
+        # The PHP floor of the rows is 8.3, the minimum of Drupal 11. The
+        # lower versions that composer.json allows run only Drupal 10, so no row
+        # tests them.
         include:
-          - core: "^10"
-            core_label: "10 latest"
-            php: "8.1"
           - core: "^11"
             core_label: "11 latest"
             php: "8.3"
-          # Newest PHP any supported core runs on — catches a deprecation that
-          # only bites on the newer runtime.
+          # A newer PHP than the floor — catches a deprecation that only bites
+          # on the newer runtime.
           - core: "^11"
             core_label: "11 latest"
             php: "8.4"
