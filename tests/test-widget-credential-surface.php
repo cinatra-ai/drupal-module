@@ -496,6 +496,19 @@ $check(
   'the ring, the halo and the edge are printed after the light roles, the dark ones after the dark roles'
 );
 $check(strlen($goodAll) <= $theme::MAX_BYTES, 'the full format 2 body is under the size bound');
+// Each optional role on its own may be absent (an instance that cannot read its token, or one
+// released before it): the theme applies, the role is left out, and the chrome shows its fallback.
+$optionalOk = TRUE;
+foreach ($theme::OPTIONAL_ROLES as $opt) {
+  $cut = preg_replace('/;' . preg_quote($opt, '/') . ':#[0-9a-f]{6}(?=[;}])/', '', $goodAll);
+  $cutParsed = $theme::parse($cut);
+  $darkOpt = '--cinatra-widget-dark-' . substr($opt, strlen('--cinatra-widget-'));
+  if (count($cutParsed) !== count($parsedAll) - 2
+    || array_diff_key($parsedAll, [$opt => 1, $darkOpt => 1]) !== $cutParsed) {
+    $optionalOk = FALSE;
+  }
+}
+$check($optionalOk, 'each optional role absent on its own (format 2): the theme applies and only that role is left out');
 $check(
   preg_match('/^#cinatra-root,#cw-fallback-btn,#cw-fallback-error\{(?:--cinatra-widget-[a-z-]+:#[0-9a-f]{6};){11}--cinatra-widget-ring:#44657f;(?:--cinatra-widget-dark-[a-z-]+:#[0-9a-f]{6};){11}--cinatra-widget-dark-ring:#8fb0cc\}$/', $theme::css($parsedRing)) === 1,
   'the ring is printed after the eleven light roles, the dark ring after the eleven dark roles'
@@ -570,7 +583,7 @@ $check(
 );
 $check(
   substr_count($theme_dark_block, 'border-color: var(--cinatra-widget-dark-ring, #8fb0cc);') === 1
-  && substr_count($theme_dark_block, 'outline-color: var(--cinatra-widget-dark-ring-halo, #3b454d);') === 1
+  && substr_count($theme_dark_block, 'outline-color: var(--cinatra-widget-dark-ring-halo, #323c44);') === 1
   && substr_count($theme_dark_block, 'outline-color: var(--cinatra-widget-dark-ring, #8fb0cc);') === 1,
   'in dark the focus reads the dark ring and the dark halo, with the stock neutral dark values as fallback'
 );
@@ -599,7 +612,7 @@ $theme_fb_ok = count($theme_fb_vals[1]) >= 8 && count($theme_stock_dark) === 15
   && ($theme_stock_dark['--cinatra-widget-dark-launcher-border'] ?? '') === '#232323'
   && ($theme_stock_dark['--cinatra-widget-dark-ring-halo-header'] ?? '') === '#464f58'
   && ($theme_stock_dark['--cinatra-widget-dark-ring'] ?? '') === '#8fb0cc'
-  && ($theme_stock_dark['--cinatra-widget-dark-ring-halo'] ?? '') === '#3b454d'
+  && ($theme_stock_dark['--cinatra-widget-dark-ring-halo'] ?? '') === '#323c44'
   && ($theme_stock_dark['--cinatra-widget-dark-edge'] ?? '') === '#222222'
   && !isset($theme_stock_dark['--cinatra-widget-dark-launcher']);
 foreach ($theme_fb_vals[1] as $theme_fb_val) {
