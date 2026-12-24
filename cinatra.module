@@ -210,7 +210,7 @@ function cinatra_page_bottom(array &$page_bottom): void {
   $cannot_connect = Html::escape((string) t('Could not connect to your Cinatra instance.'));
 
   // The SVGs take currentColor; the style sheet sets it from the widget theme.
-  // The notice is the Toast: one row with the icon, the message and the X close.
+  // The notice is the Toast: one row with the icon, the message and the close.
   $html = '<div id="cinatra-root"></div>'
     . '<button id="cw-fallback-btn" title="' . $assistant_label . '" aria-label="' . $assistant_label . '">'
     . '<svg width="14" height="14" viewBox="0 0 192 192" fill="none" xmlns="http://www.w3.org/2000/svg">'

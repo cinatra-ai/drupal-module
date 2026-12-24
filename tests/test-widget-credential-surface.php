@@ -411,8 +411,16 @@ $check(
 // The ring role is optional: it is taken when the instance sends it, and an
 // instance released before it keeps its light and dark values.
 $check(
-  $theme::OPTIONAL_ROLES === ['--cinatra-widget-ring', '--cinatra-widget-ring-halo', '--cinatra-widget-edge']
-  && $theme::optionalDarkRoles() === ['--cinatra-widget-dark-ring', '--cinatra-widget-dark-ring-halo', '--cinatra-widget-dark-edge']
+  $theme::OPTIONAL_ROLES === [
+    '--cinatra-widget-ring',
+    '--cinatra-widget-ring-halo',
+    '--cinatra-widget-edge',
+  ]
+  && $theme::optionalDarkRoles() === [
+    '--cinatra-widget-dark-ring',
+    '--cinatra-widget-dark-ring-halo',
+    '--cinatra-widget-dark-edge',
+  ]
   && !in_array('--cinatra-widget-ring', $roles, TRUE),
   'the ring, the ring halo and the edge are the optional roles, and each dark name has the dark prefix'
 );
@@ -577,7 +585,7 @@ foreach ($theme_fb_vals[1] as $theme_fb_val) {
   if (preg_match('/^var\((--cinatra-widget-dark-[a-z-]+), (#[0-9a-f]{6})\)$/', $theme_fb_val, $theme_fb_m) !== 1
       || ($theme_stock_dark[$theme_fb_m[1]] ?? '') !== $theme_fb_m[2]) {
     $theme_fb_ok = FALSE;
-    }
+  }
 }
 $check(
   $theme_fb_ok && preg_match_all('/#[0-9a-f]{6}/', $theme_dark_block) === count($theme_fb_vals[1]),
