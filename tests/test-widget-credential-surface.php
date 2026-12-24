@@ -312,12 +312,85 @@ $check(
   'a name outside the list is never printed'
 );
 
+// Format 2: the light rule, then the dark rule.
+$darkRoles = $theme::darkRoles();
+$check(
+  $darkRoles === array_map(static fn ($r) => str_replace('--cinatra-widget-', '--cinatra-widget-dark-', $r), $roles),
+  'each dark name is its light name with the dark prefix'
+);
+$darkDecls = [];
+foreach ($roles as $i => $role) {
+  $darkDecls[] = $role . ':#' . str_pad(dechex(0x202020 + $i), 6, '0', STR_PAD_LEFT);
+}
+$head2 = "/* cinatra-widget-theme format=2 pack=neutral mode=light,dark */\n";
+$darkRule = '@media (prefers-color-scheme: dark){:root{' . implode(';', $darkDecls) . "}}\n";
+$good2 = $head2 . ':root{' . implode(';', $decls) . "}\n" . $darkRule;
+$parsed2 = $theme::parse($good2);
+$check(
+  count($parsed2) === 22 && array_keys($parsed2) === array_merge($roles, $darkRoles),
+  'a good format 2 body gives the eleven light roles and the eleven dark roles'
+);
+$check(array_intersect_key($parsed2, $parsed) === $parsed, 'the light values of format 2 are the values of the light rule');
+$check(
+  $parsed2['--cinatra-widget-dark-surface'] === '#202020' && $parsed2['--cinatra-widget-dark-logo'] === '#20202a',
+  'each dark value is under its dark name'
+);
+$check(
+  $theme::parse($head2 . ':root{' . implode(';', $decls) . "}\n"
+    . '@media (prefers-color-scheme: dark){:root{' . implode(';', array_slice($darkDecls, 1)) . "}}\n") === $parsed,
+  'a dark rule without one role keeps the light values and drops every dark value'
+);
+$check(
+  $theme::parse(str_replace('}}', ';--cinatra-widget-future-role:#abcdef}}', $good2)) === $parsed2,
+  'a role this module does not know is left out of the dark rule too'
+);
+$check(
+  $theme::parse($head2 . ':root{' . implode(';', array_slice($decls, 1)) . "}\n" . $darkRule) === [],
+  'a light rule without one role refuses the whole body'
+);
+$check(
+  $theme::parse(str_replace('#202020', 'red', $good2)) === []
+  && $theme::parse(str_replace('#202020', '#FFFFFF', $good2)) === []
+  && $theme::parse(str_replace('}}', ';--cinatra-widget-surface:#303030}}', $good2)) === [],
+  'a dark value that is not #rrggbb, or a name twice in the dark rule, refuses the whole body'
+);
+$check(
+  $theme::parse($head2 . ':root{' . implode(';', $decls) . "}\n") === []
+  && $theme::parse($good . $darkRule) === []
+  && $theme::parse(str_replace('format=2', 'format=3', $good2)) === [],
+  'format 2 without the dark rule, format 1 with it, and an unknown version are refused'
+);
+$check(
+  $theme::parse(str_replace('}}', '}}</style><script>alert(1)</script>', $good2)) === []
+  && $theme::parse($good2 . 'x') === []
+  && $theme::parse(str_replace('(prefers-color-scheme: dark)', 'print', $good2)) === [],
+  'a dark rule that closes and opens markup, text after it, and another media query are refused'
+);
+$check(strlen($good2) <= $theme::MAX_BYTES, 'the format 2 body is under the size bound');
+$css2 = $theme::css($parsed2);
+$check(
+  preg_match('/^#cinatra-root,#cw-fallback-btn,#cw-fallback-error\{(?:--cinatra-widget-[a-z-]+:#[0-9a-f]{6};){11}(?:--cinatra-widget-dark-[a-z-]+:#[0-9a-f]{6};?){11}\}$/', $css2) === 1
+  && str_contains($css2, '--cinatra-widget-dark-surface:#202020')
+  && !str_contains($css2, '@media'),
+  'format 2 prints the eleven light roles, then the eleven dark roles, in one rule'
+);
+$check(
+  $theme::css(array_merge($parsed, ['--cinatra-widget-dark-surface' => '#202020'])) === $theme::css($parsed),
+  'a map with only some dark roles prints the light rule and no dark value'
+);
+$check(
+  $theme::css(array_merge($parsed2, ['--cinatra-widget-dark-logo' => 'red;}</style>'])) === $theme::css($parsed),
+  'a dark value that is not a colour prints no dark value'
+);
+
 // The transport: a GET with no credential and no redirect, behind the guard.
 $themeSource = (string) file_get_contents($root . '/src/WidgetTheme.php');
 $check(
   str_contains($themeSource, "'allow_redirects' => FALSE")
   && str_contains($themeSource, 'Ssrf::isAllowedUrl($endpoint)')
   && str_contains($themeSource, "request('GET', \$endpoint")
+  && str_contains($themeSource, "self::PATH . '?format=' . self::FORMAT")
+  && $theme::FORMAT === 2
   && !str_contains($themeSource, 'Authorization')
   && !str_contains($themeSource, 'api_key'),
   'the read is a GET behind the SSRF guard, follows no redirect and carries no credential'
@@ -325,9 +398,42 @@ $check(
 
 // No colour literal for the chrome anywhere in the module.
 $fallbackCss = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($root . '/css/cinatra-fallback.css'));
-$check(preg_match('/#[0-9a-fA-F]{3,8}\b/', $fallbackCss) === 0, 'the fallback style sheet has no hex colour');
+// The one place for a literal: the dark rule, where each colour reads the
+// dark value of the instance and falls back to the stock neutral dark value.
+// Those stock values are the values of the dark rule of the widget script.
+$darkBlock = '';
+if (preg_match('/@media \(prefers-color-scheme: dark\) \{((?:[^{}]*\{[^{}]*\})+)\s*\}/', $fallbackCss, $darkM) === 1) {
+  $darkBlock = $darkM[0];
+}
+$lightCss = str_replace($darkBlock, '', $fallbackCss);
 $check(
-  preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $fallbackCss) >= 8,
+  $darkBlock !== '' && substr_count($fallbackCss, '@media') === 1 && preg_match('/#[0-9a-fA-F]{3,8}\b/', $lightCss) === 0,
+  'the fallback style sheet has no hex colour outside its one dark rule'
+);
+preg_match_all('/(--cinatra-widget-[a-z-]+): var\(--cinatra-widget-dark-([a-z-]+), (#[0-9a-f]{6})\)/', (string) file_get_contents($root . '/js/cinatra-widget.js'), $jsDark, PREG_SET_ORDER);
+$stockDark = [];
+foreach ($jsDark as $m) {
+  $stockDark['--cinatra-widget-dark-' . $m[2]] = $m[3];
+}
+preg_match_all('/(?:background-color|color|border-color): ([^;]+);/', $darkBlock, $fbVals);
+$fbOk = count($fbVals[1]) >= 8 && count($stockDark) === 11;
+foreach ($fbVals[1] as $val) {
+  if (preg_match('/^var\((--cinatra-widget-dark-[a-z-]+), (#[0-9a-f]{6})\)$/', $val, $m) !== 1 || ($stockDark[$m[1]] ?? '') !== $m[2]) {
+    $fbOk = FALSE;
+  }
+}
+$check(
+  $fbOk && preg_match_all('/#[0-9a-f]{6}/', $darkBlock) === count($fbVals[1]),
+  'in the dark rule each colour reads a dark role, with the stock dark value of the widget script as fallback'
+);
+$check(
+  str_contains($darkBlock, '#cw-fallback-btn {') && str_contains($darkBlock, '#cw-fallback-btn:hover {')
+  && str_contains($darkBlock, '#cw-fallback-error {') && str_contains($darkBlock, '#cw-fallback-error .cw-fe-close {')
+  && str_contains($darkBlock, '#cw-fallback-error .cw-fe-msg {'),
+  'the dark rule covers the button, its hover, the notice and its two inks'
+);
+$check(
+  preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $lightCss) >= 8,
   'the fallback style sheet reads the widget theme with a system colour fallback'
 );
 $check(
