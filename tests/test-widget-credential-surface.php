@@ -677,6 +677,18 @@ $check(
   && strpos($theme_dark_block, '#cw-fallback-error .cw-fe-close:focus-visible {') !== FALSE,
   'the dark rule covers the button (at rest, on hover, its focus), the notice, its icon and the focus of its close'
 );
+// One text in both plugins when the instance answers but the window has not
+// loaded, and auto-grow adds the real header height.
+$theme_fb_js = (string) file_get_contents(__DIR__ . '/../js/cinatra-fallback.js');
+$check(
+  strpos($theme_fb_js, '"Cinatra is reachable but the assistant has not loaded yet. Try refreshing the page."') !== FALSE
+  && strpos($theme_fb_js, 'the widget has not loaded') === FALSE,
+  'the not-loaded notice says the assistant has not loaded, the same text as the WordPress plugin'
+);
+$check(
+  strpos((string) file_get_contents(__DIR__ . '/../js/cinatra-widget.js'), "var HEADER_H = 53;") !== FALSE,
+  'auto-grow adds the real header height (53px: 12px padding twice, the 28px close, a 1px edge)'
+);
 // The other literal of the style sheet is the black of the notice shadow
 // (the Toast shadow). It is not a theme value; no other colour literal may
 // appear, except the black of the shadow of the fallback button (new: the
