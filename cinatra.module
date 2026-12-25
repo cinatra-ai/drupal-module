@@ -206,11 +206,11 @@ function cinatra_page_bottom(array &$page_bottom): void {
   // string is concatenated raw into Markup::create(). The strings appear in
   // text content and in attribute values — HTML escaping is correct for both.
   $assistant_label = Html::escape((string) t('Cinatra AI Assistant'));
-  $unavailable = Html::escape((string) t('Cinatra is unavailable'));
   $close = Html::escape((string) t('Close'));
   $cannot_connect = Html::escape((string) t('Could not connect to your Cinatra instance.'));
 
-  // The logo takes currentColor; the style sheet sets it from the widget theme.
+  // The SVGs take currentColor; the style sheet sets it from the widget theme.
+  // The notice is the Toast: one row with the icon, the message and the close.
   $html = '<div id="cinatra-root"></div>'
     . '<button id="cw-fallback-btn" title="' . $assistant_label . '" aria-label="' . $assistant_label . '">'
     . '<svg width="14" height="14" viewBox="0 0 192 192" fill="none" xmlns="http://www.w3.org/2000/svg">'
@@ -218,11 +218,13 @@ function cinatra_page_bottom(array &$page_bottom): void {
     . '</svg>'
     . '</button>'
     . '<div id="cw-fallback-error">'
-    . '<div class="cw-fe-header">'
-    . '<p class="cw-fe-title">' . $unavailable . '</p>'
-    . '<button class="cw-fe-close" id="cw-fe-close" aria-label="' . $close . '">&times;</button>'
-    . '</div>'
+    . '<div class="cw-fe-row">'
+    . '<svg class="cw-fe-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>'
     . '<p class="cw-fe-msg" id="cw-fe-msg">' . $cannot_connect . '</p>'
+    . '<button type="button" class="cw-fe-close" id="cw-fe-close" aria-label="' . $close . '">'
+    . '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>'
+    . '</button>'
+    . '</div>'
     . '</div>';
 
   $page_bottom['cinatra_root'] = [
