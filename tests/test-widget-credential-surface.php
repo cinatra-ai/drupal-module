@@ -474,7 +474,7 @@ $check(strlen($goodRing) <= $theme::MAX_BYTES, 'the format 2 body with the ring 
 $goodAll = $head2 . ':root{' . implode(';', $decls)
   . ";--cinatra-widget-ring:#44657f;--cinatra-widget-ring-halo:#c7d1d9;--cinatra-widget-edge:#f3f3f3;--cinatra-widget-ring-halo-header:#c0cad2;--cinatra-widget-hover-header:#e7e7e7}\n"
   . '@media (prefers-color-scheme: dark){:root{' . implode(';', $darkDecls)
-  . ";--cinatra-widget-ring:#8fb0cc;--cinatra-widget-ring-halo:#3b454d;--cinatra-widget-edge:#222222;--cinatra-widget-ring-halo-header:#464f58;--cinatra-widget-hover-header:#2f2f2f}}\n";
+  . ";--cinatra-widget-ring:#8fb0cc;--cinatra-widget-ring-halo:#323c44;--cinatra-widget-edge:#222222;--cinatra-widget-ring-halo-header:#464f58;--cinatra-widget-hover-header:#2f2f2f}}\n";
 $parsedAll = $theme::parse($goodAll);
 $check(
   array_keys($parsedAll) === array_merge($roles, $theme::OPTIONAL_ROLES, $darkRoles, $theme::optionalDarkRoles())
@@ -568,13 +568,13 @@ $check(
   'the focus of the fallback button is the focus of Input and Button: a border in the ring role, a 3px halo in the ring-halo role'
 );
 $check(
-  strpos($theme_light_code, "#cw-fallback-error .cw-fe-msg {\n  margin: 0;\n  font-weight: 500;\n  min-width: 0;\n  overflow-wrap: anywhere;\n}") !== FALSE
+  strpos($theme_light_code, "#cw-fallback-error .cw-fe-msg {\n  margin: 0;\n  font-weight: 500;\n  flex: 1;\n  min-width: 0;\n  overflow-wrap: anywhere;\n}") !== FALSE
   && strpos($theme_light_code, "  place-items: center;\n  flex-shrink: 0;\n}") !== FALSE,
   'a long message wraps inside the notice row and the close never shrinks'
 );
 $check(
-  strpos($theme_light_code, "  padding: 5.5px;\n  margin: -5.5px -5.5px -5.5px auto;\n") !== FALSE,
-  'the notice close keeps its 13px glyph with a 24px hit area: 5.5px padding, the same negative margin'
+  strpos($theme_light_code, "  padding: 5.5px;\n  margin: -5.5px;\n") !== FALSE,
+  'the notice close keeps its 13px glyph with a 24px hit area: 5.5px padding, the same negative margin on every side, so the close takes 13px of the row'
 );
 $check(
   strpos($theme_light_code, "#cw-fallback-error .cw-fe-close:focus-visible {\n  opacity: 1;\n  outline: 1px solid " . $theme_ring_ref . ";\n  outline-offset: 0;\n}") !== FALSE
