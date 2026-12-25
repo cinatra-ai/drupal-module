@@ -686,8 +686,8 @@ $check(
   'the not-loaded notice says the assistant has not loaded, the same text as the WordPress plugin'
 );
 $check(
-  strpos((string) file_get_contents(__DIR__ . '/../js/cinatra-widget.js'), "var HEADER_H = 53;") !== FALSE,
-  'auto-grow adds the real header height (53px: 12px padding twice, the 28px close, a 1px edge)'
+  strpos((string) file_get_contents(__DIR__ . '/../js/cinatra-widget.js'), "var CHROME_H = 55;") !== FALSE,
+  'auto-grow adds the chrome around the frame (55px: the 53px header and the 1px panel edge top and bottom)'
 );
 // The other literal of the style sheet is the black of the notice shadow
 // (the Toast shadow). It is not a theme value; no other colour literal may
