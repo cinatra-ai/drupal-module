@@ -496,8 +496,9 @@ $check(
   'the ring, the halo and the edge are printed after the light roles, the dark ones after the dark roles'
 );
 $check(strlen($goodAll) <= $theme::MAX_BYTES, 'the full format 2 body is under the size bound');
-// Each optional role on its own may be absent (an instance that cannot read its token, or one
-// released before it): the theme applies, the role is left out, and the chrome shows its fallback.
+// Each optional role on its own may be absent (an instance that cannot read
+// its token, or one released before it): the theme applies, the role is left
+// out, and the chrome shows its fallback.
 $optionalOk = TRUE;
 foreach ($theme::OPTIONAL_ROLES as $opt) {
   $cut = preg_replace('/;' . preg_quote($opt, '/') . ':#[0-9a-f]{6}(?=[;}])/', '', $goodAll);
