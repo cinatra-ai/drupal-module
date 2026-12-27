@@ -231,6 +231,18 @@ class CinatraMemoryProtectedDraftStorageBase implements ProtectedDraftStorageInt
   }
 
   /**
+   * Exercises save published.
+   */
+  public function savePublished(int $nid, string $language, array $updates, ?string $state): int {
+    if (!$this->locked) {
+      throw new \LogicException('Published save outside transaction');
+    }
+    $this->saves++;
+    $this->saveArguments = [$nid, $language, $updates, 'live', $state];
+    return 41;
+  }
+
+  /**
    * Exercises read revision.
    */
   public function readRevision(int $nid, int $revision, string $language, array $fields): array {
@@ -562,6 +574,81 @@ $cases['moderated publish uses the one allowed published default state'] = stati
   (new ProtectedDraftService($store))->publishUnpublished(publish_request());
   require_true($store->saveArguments[4] === 'published', 'Did not publish through the workflow');
 };
+
+/**
+ * Provides a store that holds an unmoderated published page.
+ */
+function published_store(): CinatraMemoryProtectedDraftStorage {
+  $store = unpublished_store(TRUE);
+  $store->snapshot['is_published'] = TRUE;
+  $store->snapshot['published_languages'] = ['de', 'fr'];
+  return $store;
+}
+
+$cases['published write saves the page once and it stays published'] = static function (): void {
+  $store = published_store();
+  $result = (new ProtectedDraftService($store))->writePublished(unpublished_request());
+  require_true($store->saveArguments === [19, 'de', request()['updates'], 'live', NULL], 'Changed save identity');
+  require_true($store->saves === 1 && $store->committed, 'Write did not commit once');
+  require_true($result['revision_id'] === 41 && $result['changed'] === 2000, 'Missing new revision or changed time');
+  require_true($result['fields'] === $store->after['fields'], 'Returned request instead of stored values');
+  require_true($result['is_published'] === TRUE && $result['is_default_revision'] === TRUE, 'Wrong stored status');
+};
+$cases['published write rolls back when the stored page is not published'] = static function (): void {
+  $store = published_store();
+  $store->after['is_published'] = FALSE;
+  try {
+    (new ProtectedDraftService($store))->writePublished(unpublished_request());
+  }
+  catch (ProtectedDraftRefusal $e) {
+    require_true($store->saves === 1 && $store->rolledBack && !$store->committed, 'The write was not rolled back');
+    return;
+  }
+  throw new \RuntimeException('An unpublished result was accepted');
+};
+$cases['moderated published write keeps its published state through an allowed transition'] = static function (): void {
+  foreach ([
+    'allowed' => [['draft', 'published'], TRUE],
+    'no transition back' => [['draft'], TRUE],
+    'state not of the default revision' => [['draft', 'published'], FALSE],
+  ] as $name => [$allowed, $default]) {
+    $store = published_store();
+    foreach (['snapshot', 'after'] as $key) {
+      $store->{$key}['moderated'] = TRUE;
+      $store->{$key}['moderation_state'] = 'published';
+      $store->{$key}['allowed_draft_states'] = $allowed;
+      $store->{$key}['draft_states'] = [
+        'draft' => ['published' => FALSE, 'default_revision' => FALSE],
+        'published' => ['published' => TRUE, 'default_revision' => $default],
+      ];
+    }
+    $write = static fn() => (new ProtectedDraftService($store))->writePublished(unpublished_request());
+    if ($name !== 'allowed') {
+      require_refused_unsaved($store, $write, 'does not allow this change');
+      continue;
+    }
+    $write();
+    require_true($store->saveArguments[4] === 'published', 'Did not keep the published state');
+  }
+};
+foreach ([
+  'publish' => TRUE,
+  'draft_state' => 'draft',
+] as $key => $value) {
+  $cases['published write takes no ' . $key] = static function () use ($key, $value): void {
+    $store = published_store();
+    require_refused_unsaved($store, static fn() => (new ProtectedDraftService($store))->writePublished(unpublished_request() + [$key => $value]), 'binding is required');
+  };
+}
+$cases['published write refuses without a field value'] = static function (): void {
+  $store = published_store();
+  require_refused_unsaved($store, static fn() => (new ProtectedDraftService($store))->writePublished(publish_request()), 'binding is required');
+  require_refused_unsaved($store, static fn() => (new ProtectedDraftService($store))->writePublished(['updates' => []] + publish_request()), 'binding is required');
+};
+$cases['published write refuses before save: page not published'] = static function (): void {
+  $store = unpublished_store();
+  require_refused_unsaved($store, static fn() => (new ProtectedDraftService($store))->writePublished(unpublished_request()), 'This page is not published in this language');
+};
 $unpublished_refusals = [
   'published page' => [['is_published' => TRUE], 'This page is published'],
   'another published translation' => [['published_languages' => ['fr']], 'This page is published'],
@@ -604,6 +691,13 @@ foreach ($unpublished_refusals as $name => [$changes, $reason]) {
     $store->snapshot = array_merge($store->snapshot, $changes);
     require_refused_unsaved($store, static fn() => (new ProtectedDraftService($store))->writeUnpublished(unpublished_request()), $reason);
   };
+  if (!in_array($name, ['published page', 'another published translation'], TRUE)) {
+    $cases['published write refuses before save: ' . $name] = static function () use ($changes, $reason): void {
+      $store = published_store();
+      $store->snapshot = array_merge($store->snapshot, $changes);
+      require_refused_unsaved($store, static fn() => (new ProtectedDraftService($store))->writePublished(unpublished_request()), $reason);
+    };
+  }
   if ($name === 'field denied') {
     // The publish step writes no field.
     continue;

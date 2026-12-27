@@ -490,13 +490,31 @@ final class DrupalProtectedDraftStorage implements ProtectedDraftStorageInterfac
    * {@inheritdoc}
    */
   public function saveUnpublished(int $nid, string $language, array $updates, bool $publish, ?string $state): int {
+    return $this->saveDefaultRevision($nid, $language, $updates, $publish, $state, FALSE);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function savePublished(int $nid, string $language, array $updates, ?string $state): int {
+    return $this->saveDefaultRevision($nid, $language, $updates, FALSE, $state, TRUE);
+  }
+
+  /**
+   * Saves one default revision and verifies what was stored.
+   *
+   * With $live TRUE the edited translation is published and stays published;
+   * otherwise the page has no published translation, and $publish publishes
+   * this one in the same save.
+   */
+  private function saveDefaultRevision(int $nid, string $language, array $updates, bool $publish, ?string $state, bool $live): int {
     $this->assertLocked($nid);
     if (!$this->preimage || (int) $this->preimage->id() !== $nid
       || $this->preimage->language()->getId() !== $language) {
       throw new ProtectedDraftRefusal('The edit is not bound to its authorized preimage.');
     }
     if (!$updates && !$publish) {
-      throw new ProtectedDraftRefusal('An unpublished write needs field values or the publish step.');
+      throw new ProtectedDraftRefusal($live ? 'A write to a published page needs field values.' : 'An unpublished write needs field values or the publish step.');
     }
     // The service chose $state from the same locked read; the raw locked
     // configuration must still agree on whether the page is moderated, and
@@ -506,9 +524,14 @@ final class DrupalProtectedDraftStorage implements ProtectedDraftStorageInterfac
       || ($workflow !== NULL && !$workflow->getTypePlugin()->hasState($state))) {
       throw new ProtectedDraftRefusal('The page workflow changed; read it again before editing.');
     }
-    foreach ($this->preimage->getTranslationLanguages() as $langcode => $unused) {
-      if ($this->preimage->getTranslation($langcode)->isPublished()) {
-        throw new ProtectedDraftRefusal('This page is published; edit it through the protected draft instead.');
+    if ($live && !$this->preimage->isPublished()) {
+      throw new ProtectedDraftRefusal('This page is not published in this language.');
+    }
+    if (!$live) {
+      foreach ($this->preimage->getTranslationLanguages() as $langcode => $unused) {
+        if ($this->preimage->getTranslation($langcode)->isPublished()) {
+          throw new ProtectedDraftRefusal('This page is published; edit it through the protected draft instead.');
+        }
       }
     }
     $before_content = $this->draftContent($this->preimage, TRUE);
@@ -557,7 +580,7 @@ final class DrupalProtectedDraftStorage implements ProtectedDraftStorageInterfac
     $node->setRevisionUserId((int) $this->account->id());
     $node->setRevisionCreationTime(time());
     $node->setRevisionLogMessage($publish ? 'Reviewed change published.' : 'Reviewed change saved.');
-    $this->assertUnpublishedWriteAccess($node, array_keys($updates), $publish, $state !== NULL);
+    $this->assertDefaultWriteAccess($node, array_keys($updates), $publish, $state !== NULL);
     // Only after the reference validation and access checks above, so no
     // file the caller may not reference is opened.
     foreach ($updates as $field => $items) {
@@ -591,7 +614,7 @@ final class DrupalProtectedDraftStorage implements ProtectedDraftStorageInterfac
     // scope check excludes only the requested fields and this translation's
     // status; the service checks that status against the publish step.
     ProtectedDraftFieldScope::assertMatches($before_content, $this->draftContent($stored), $language, array_keys($updates), $shared_fields, (int) $this->time->getRequestTime(), $this->sharedChangeLanguages($this->preimage));
-    $this->assertUnpublishedWriteAccess(clone $stored->getTranslation($language), array_keys($updates), $publish, $state !== NULL);
+    $this->assertDefaultWriteAccess(clone $stored->getTranslation($language), array_keys($updates), $publish, $state !== NULL);
     // The one stored-as-reviewed comparison, the same as in saveDraft(). The
     // scope check above covers every field NOT requested, revisionable or not;
     // this one covers the requested fields: what is stored, and with publish
@@ -613,7 +636,7 @@ final class DrupalProtectedDraftStorage implements ProtectedDraftStorageInterfac
    * field of a moderated page, whose state the save sets in addition to the
    * workflow transition permission the service checked.
    */
-  private function assertUnpublishedWriteAccess(NodeInterface $node, array $fields, bool $publish, bool $moderated): void {
+  private function assertDefaultWriteAccess(NodeInterface $node, array $fields, bool $publish, bool $moderated): void {
     foreach ($fields as $field) {
       $this->assertTextFormatAccess($node, $field);
     }

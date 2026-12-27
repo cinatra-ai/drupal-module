@@ -43,6 +43,7 @@ final class CinatraDevSite {
     'cinatra_write_protected_draft',
     'cinatra_write_unpublished',
     'cinatra_publish_unpublished',
+    'cinatra_write_published',
   ];
 
   /**

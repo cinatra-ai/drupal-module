@@ -7,15 +7,15 @@ namespace Drupal\cinatra\ProtectedDraft;
 /**
  * Protects published pages and returns actual stored draft field values.
  *
- * It also writes or publishes an unpublished page only while the page is
- * unchanged since the read that a person reviewed.
+ * It also writes or publishes an unpublished page, and writes a published
+ * page, only while the page is unchanged since the read that a person reviewed.
  */
 final class ProtectedDraftService {
 
   /**
-   * The binding keys that both unpublished write steps require.
+   * The binding keys that every write of a default revision requires.
    */
-  private const UNPUBLISHED_BINDING = [
+  private const REVISION_BINDING = [
     'nid',
     'language',
     'expected_default_revision_id',
@@ -26,9 +26,9 @@ final class ProtectedDraftService {
   ];
 
   /**
-   * The refusal of an incomplete or malformed unpublished write request.
+   * The refusal of an incomplete or malformed request of such a write.
    */
-  private const UNPUBLISHED_MALFORMED = 'A complete language-bound revision, changed time, workflow and content binding is required.';
+  private const REVISION_MALFORMED = 'A complete language-bound revision, changed time, workflow and content binding is required.';
 
   public function __construct(private readonly ProtectedDraftStorageInterface $storage) {
   }
@@ -180,33 +180,51 @@ final class ProtectedDraftService {
    * moves only through a workflow transition the editor may use.
    */
   public function writeUnpublished(array $request): array {
-    $allowed = array_merge(self::UNPUBLISHED_BINDING, ['updates', 'publish']);
+    $allowed = array_merge(self::REVISION_BINDING, ['updates', 'publish']);
     if (array_diff(array_keys($request), $allowed)
-      || !$this->validUnpublishedBinding($request)
+      || !$this->validRevisionBinding($request)
       || !is_array($request['updates'] ?? NULL)
       || !$request['updates']
       || array_is_list($request['updates'])
       || (array_key_exists('publish', $request) && !is_bool($request['publish']))) {
-      throw new ProtectedDraftRefusal(self::UNPUBLISHED_MALFORMED);
+      throw new ProtectedDraftRefusal(self::REVISION_MALFORMED);
     }
-    return $this->saveUnpublished($request, $request['updates'], $request['publish'] ?? FALSE);
+    return $this->saveDefaultRevision($request, $request['updates'], $request['publish'] ?? FALSE, FALSE);
   }
 
   /**
    * Publishes an unpublished page as it is, only while it is unchanged.
    */
   public function publishUnpublished(array $request): array {
-    if (array_diff(array_keys($request), self::UNPUBLISHED_BINDING)
-      || !$this->validUnpublishedBinding($request)) {
-      throw new ProtectedDraftRefusal(self::UNPUBLISHED_MALFORMED);
+    if (array_diff(array_keys($request), self::REVISION_BINDING)
+      || !$this->validRevisionBinding($request)) {
+      throw new ProtectedDraftRefusal(self::REVISION_MALFORMED);
     }
-    return $this->saveUnpublished($request, [], TRUE);
+    return $this->saveDefaultRevision($request, [], TRUE, FALSE);
+  }
+
+  /**
+   * Writes field values to a published page only while it is unchanged.
+   *
+   * The new revision becomes the default revision, so the change is public
+   * with this save. A moderated page keeps its published state, which a
+   * workflow transition the editor may use must lead back to.
+   */
+  public function writePublished(array $request): array {
+    if (array_diff(array_keys($request), array_merge(self::REVISION_BINDING, ['updates']))
+      || !$this->validRevisionBinding($request)
+      || !is_array($request['updates'] ?? NULL)
+      || !$request['updates']
+      || array_is_list($request['updates'])) {
+      throw new ProtectedDraftRefusal(self::REVISION_MALFORMED);
+    }
+    return $this->saveDefaultRevision($request, $request['updates'], FALSE, TRUE);
   }
 
   /**
    * Whether the request carries a complete, well-formed binding.
    */
-  private function validUnpublishedBinding(array $request): bool {
+  private function validRevisionBinding(array $request): bool {
     return is_int($request['nid'] ?? NULL)
       && is_string($request['language'] ?? NULL)
       && is_int($request['expected_default_revision_id'] ?? NULL)
@@ -224,22 +242,27 @@ final class ProtectedDraftService {
   /**
    * Compares the binding under the node lock, then saves one default revision.
    *
-   * Every check runs before the save. A failed check after the save throws,
-   * which rolls the root transaction back, so a refusal never writes.
+   * With $live TRUE the page is published and stays published. Every check runs
+   * before the save. A failed check after the save throws, which rolls the root
+   * transaction back, so a refusal never writes.
    */
-  private function saveUnpublished(array $request, array $updates, bool $publish): array {
+  private function saveDefaultRevision(array $request, array $updates, bool $publish, bool $live): array {
     $nid = $request['nid'];
     $language = $request['language'];
     $fields = array_keys($updates);
     $this->validateIdentity($nid, $language, $fields, $publish && !$updates);
 
-    return $this->storage->withLockedNode($nid, function () use ($request, $nid, $language, $fields, $updates, $publish): array {
+    return $this->storage->withLockedNode($nid, function () use ($request, $nid, $language, $fields, $updates, $publish, $live): array {
       $before = $this->storage->readDefault($nid, $language, $fields);
       $this->assertReadableIdentity($before, $nid, $language);
-      if (($before['is_default_revision'] ?? NULL) !== TRUE
+      if ($live && (($before['is_default_revision'] ?? NULL) !== TRUE
+        || ($before['is_published'] ?? NULL) !== TRUE)) {
+        throw new ProtectedDraftRefusal('This page is not published in this language.');
+      }
+      if (!$live && (($before['is_default_revision'] ?? NULL) !== TRUE
         || ($before['is_published'] ?? NULL) !== FALSE
         || !is_array($before['published_languages'] ?? NULL)
-        || $before['published_languages'] !== []) {
+        || $before['published_languages'] !== [])) {
         throw new ProtectedDraftRefusal('This page is published; edit it through the protected draft instead.');
       }
       if (!is_bool($before['moderated'] ?? NULL)) {
@@ -270,7 +293,7 @@ final class ProtectedDraftService {
         throw new ProtectedDraftRefusal('Editing this page is not permitted.');
       }
       // A moderated page is published by a workflow transition, which
-      // unpublishedTargetState() checks against the editor's permissions.
+      // targetState() checks against the editor's permissions.
       if ($publish && !$before['moderated'] && ($before['can_publish'] ?? NULL) !== TRUE) {
         throw new ProtectedDraftRefusal('Publishing this page is not permitted.');
       }
@@ -284,9 +307,11 @@ final class ProtectedDraftService {
       if ($before['moderated'] && ($before['can_edit_moderation_state'] ?? NULL) !== TRUE) {
         throw new ProtectedDraftRefusal('Changing the workflow state of this page is not permitted.');
       }
-      $state = $before['moderated'] ? $this->unpublishedTargetState($before, $publish) : NULL;
+      $state = $before['moderated'] ? $this->targetState($before, $publish, $live) : NULL;
 
-      $revision_id = $this->storage->saveUnpublished($nid, $language, $updates, $publish, $state);
+      $revision_id = $live
+        ? $this->storage->savePublished($nid, $language, $updates, $state)
+        : $this->storage->saveUnpublished($nid, $language, $updates, $publish, $state);
       if ($revision_id < 1 || $revision_id === $before['default_revision_id']) {
         throw new ProtectedDraftRefusal('A new default revision was not stored.');
       }
@@ -298,7 +323,7 @@ final class ProtectedDraftService {
         || ($after['default_revision_id'] ?? NULL) !== $revision_id
         || ($after['latest_revision_id'] ?? NULL) !== $revision_id
         || ($after['is_default_revision'] ?? NULL) !== TRUE
-        || ($after['is_published'] ?? NULL) !== $publish
+        || ($after['is_published'] ?? NULL) !== ($publish || $live)
         || ($after['moderated'] ?? NULL) !== $before['moderated']
         || ($state !== NULL && ($after['moderation_state'] ?? NULL) !== $state)
         || ($after['workflow_fingerprint'] ?? NULL) !== $before['workflow_fingerprint']
@@ -327,7 +352,7 @@ final class ProtectedDraftService {
         'language' => $language,
         'revision_id' => $revision_id,
         'is_default_revision' => TRUE,
-        'is_published' => $publish,
+        'is_published' => $publish || $live,
         'changed' => $after['changed'],
         'fields' => $stored,
       ];
@@ -335,16 +360,17 @@ final class ProtectedDraftService {
   }
 
   /**
-   * Chooses the workflow state of a moderated unpublished write.
+   * Chooses the workflow state of a moderated default revision.
    *
-   * Without publish the page keeps its current state, which must be an
-   * unpublished state that a transition the editor may use leads back to (in
-   * the core editorial workflow: Draft to Draft). With publish the target is
-   * the one published default-revision state that a transition the editor may
-   * use leads to from the current state. Anything else is refused before the
-   * save.
+   * Without publish the page keeps its current state, which a transition the
+   * editor may use must lead back to (in the core editorial workflow: Draft to
+   * Draft, or Published to Published). That state must be unpublished; with
+   * $live it must be a published state of the default revision. With publish
+   * the target is the one published default-revision state that a transition
+   * the editor may use leads to from the current state. Anything else is
+   * refused before the save.
    */
-  private function unpublishedTargetState(array $before, bool $publish): string {
+  private function targetState(array $before, bool $publish, bool $live): string {
     $states = $before['draft_states'] ?? NULL;
     $allowed = $before['allowed_draft_states'] ?? NULL;
     $current = $before['moderation_state'] ?? NULL;
@@ -352,7 +378,9 @@ final class ProtectedDraftService {
       throw new ProtectedDraftRefusal('The page workflow could not be read.');
     }
     if (!$publish) {
-      if (($states[$current]['published'] ?? NULL) !== FALSE || !in_array($current, $allowed, TRUE)) {
+      if (($states[$current]['published'] ?? NULL) !== $live
+        || ($live && ($states[$current]['default_revision'] ?? NULL) !== TRUE)
+        || !in_array($current, $allowed, TRUE)) {
         throw new ProtectedDraftRefusal('The page workflow does not allow this change.');
       }
       return $current;

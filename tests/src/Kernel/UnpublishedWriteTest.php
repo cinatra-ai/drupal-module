@@ -22,7 +22,7 @@ use Drupal\user\Entity\User;
 use Psr\Log\LoggerInterface;
 
 /**
- * Writes and publishes an unpublished page only while it is unchanged.
+ * Writes or publishes a page only while it is unchanged since the read.
  *
  * Exercises the real SQL writer, the node lock of the protected draft and
  * the core access checks of an editor's own save.
@@ -311,6 +311,126 @@ final class UnpublishedWriteTest extends KernelTestBase {
       $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writeUnpublished($request), 'This page is published');
       $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->publishUnpublished($this->binding($preimage)), 'This page is published');
     }
+  }
+
+  /**
+   * A published page is changed in one save; the change is public at once.
+   *
+   * The editor may edit the page but not change its published status, as in
+   * the page's own edit form.
+   */
+  public function testPublishedPageIsWritten(): void {
+    foreach (['plain' => ['status' => TRUE], 'page' => ['moderation_state' => 'published']] as $type => $published) {
+      $node = $this->livePage($type, $published);
+      $nid = (int) $node->id();
+      $before = $this->snapshot($nid);
+      $preimage = $this->protectedDraft->prepare($nid, 'en', ['title', 'field_note']);
+      $result = $this->protectedDraft->writePublished($this->binding($preimage) + [
+        'updates' => ['title' => [['value' => 'Reviewed title']]],
+      ]);
+      $after = $this->snapshot($nid);
+      $this->assertSame($before['revisions'] + 1, $after['revisions']);
+      $this->assertSame($result['revision_id'], $after['default']);
+      $this->assertGreaterThan($before['default'], $result['revision_id']);
+      $this->assertTrue($result['is_published']);
+      $this->assertSame(['en' => TRUE], $after['published']);
+      $this->assertSame('Reviewed title', $after['titles']['en']);
+      $this->assertSame($before['notes'], $after['notes']);
+      $this->assertGreaterThan($this->oldChanged, $result['changed']);
+      $this->assertSame($type === 'page' ? 'published' : NULL, $this->nodeStorage()->load($nid)->get('moderation_state')->value);
+      $this->assertRootFinished();
+      // The binding of the first read is spent.
+      $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writePublished($this->binding($preimage) + [
+        'updates' => ['title' => [['value' => 'Second title']]],
+      ]), 'The page revision changed');
+    }
+  }
+
+  /**
+   * A write to a published page leaves its other translations as they are.
+   */
+  public function testPublishedWriteKeepsOtherTranslations(): void {
+    $node = $this->livePage('plain', ['status' => TRUE]);
+    $node->addTranslation('fr', ['title' => 'Page en ligne', 'status' => FALSE, 'changed' => $this->oldChanged])->save();
+    $nid = (int) $node->id();
+    $before = $this->snapshot($nid);
+    $preimage = $this->protectedDraft->prepare($nid, 'en', ['title']);
+    $this->protectedDraft->writePublished($this->binding($preimage) + ['updates' => ['title' => [['value' => 'Reviewed title']]]]);
+    $after = $this->snapshot($nid);
+    $this->assertSame(['en' => TRUE, 'fr' => FALSE], $after['published']);
+    $this->assertSame(['en' => 'Reviewed title', 'fr' => 'Page en ligne'], $after['titles']);
+    $this->assertSame($before['changed']['fr'], $after['changed']['fr']);
+    // The unpublished translation is refused, although the page is public.
+    $preimage = $this->protectedDraft->prepare($nid, 'fr', ['title']);
+    $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writePublished($this->binding($preimage) + [
+      'updates' => ['title' => [['value' => 'Titre']]],
+    ]), 'This page is not published in this language');
+  }
+
+  /**
+   * A write to a published page refuses what the reviewed read does not cover.
+   */
+  public function testPublishedWriteRefusals(): void {
+    $title = ['updates' => ['title' => [['value' => 'Reviewed title']]]];
+    // An unpublished page.
+    $nid = (int) $this->plainPage()->id();
+    $preimage = $this->protectedDraft->prepare($nid, 'en', ['title']);
+    $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writePublished($this->binding($preimage) + $title), 'This page is not published in this language');
+
+    // A page that was saved after the read, with and without a new revision.
+    foreach (['The page revision changed' => TRUE, 'The page values changed' => FALSE] as $reason => $revision) {
+      $nid = (int) $this->livePage('plain', ['status' => TRUE])->id();
+      $preimage = $this->protectedDraft->prepare($nid, 'en', ['title']);
+      $other = $this->nodeStorage()->load($nid);
+      $other->set('field_note', 'Saved by someone else');
+      $other->setNewRevision($revision);
+      $other->save();
+      $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writePublished($this->binding($preimage) + $title), $reason);
+    }
+
+    // A moderated page with a newer draft revision.
+    $nid = (int) $this->livePage('page', ['moderation_state' => 'published'])->id();
+    $draft = $this->nodeStorage()->load($nid);
+    $draft->set('moderation_state', 'draft');
+    $draft->setTitle('Waiting draft');
+    $draft->save();
+    $preimage = $this->protectedDraft->prepare($nid, 'en', ['title']);
+    $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writePublished($this->binding($preimage) + $title), 'A newer revision');
+
+    // An editor without the transition back to the published state.
+    $nid = (int) $this->livePage('page', ['moderation_state' => 'published'])->id();
+    $this->container->get('current_user')->setAccount($this->drafter);
+    $preimage = $this->protectedDraft->prepare($nid, 'en', ['title']);
+    $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writePublished($this->binding($preimage) + $title), 'does not allow this change');
+
+    // An account that may read the page but not edit it.
+    $nid = (int) $this->livePage('plain', ['status' => TRUE])->id();
+    $this->container->get('current_user')->setAccount($this->viewer);
+    $preimage = $this->protectedDraft->prepare($nid, 'en', ['title']);
+    $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writePublished($this->binding($preimage) + $title), 'Editing this page is not permitted');
+  }
+
+  /**
+   * A save hook that replaces a reviewed value keeps the old public page.
+   */
+  public function testPublishedWriteRollsBackWhenSaveHookReplacesTheValue(): void {
+    $nid = (int) $this->livePage('plain', ['status' => TRUE])->id();
+    $preimage = $this->protectedDraft->prepare($nid, 'en', ['title']);
+    $before = $this->snapshot($nid);
+    ProtectedDraftProbe::arm($nid, 'replace_title');
+    try {
+      $this->protectedDraft->writePublished($this->binding($preimage) + [
+        'updates' => ['title' => [['value' => 'Reviewed title']]],
+      ]);
+      $this->fail('A replaced reviewed value must refuse.');
+    }
+    catch (ProtectedDraftRefusal $expected) {
+      $this->assertStringContainsString('The stored value differs from the reviewed value', $expected->getMessage());
+      $this->assertNotNull(ProtectedDraftProbe::$storedRevision, 'The real SQL save must precede the rollback.');
+    }
+    ProtectedDraftProbe::reset();
+    $this->assertSame($before, $this->snapshot($nid));
+    $this->assertRootFinished();
   }
 
   /**
@@ -1184,7 +1304,20 @@ final class UnpublishedWriteTest extends KernelTestBase {
   }
 
   /**
-   * The binding of an unpublished write, from the read.
+   * Creates a published page with an old changed time.
+   */
+  private function livePage(string $type, array $published): Node {
+    $node = Node::create($published + [
+      'type' => $type, 'langcode' => 'en', 'uid' => $this->editor->id(),
+      'title' => 'Live page', 'field_note' => [['value' => 'Old note']],
+      'changed' => $this->oldChanged,
+    ]);
+    $node->save();
+    return $node;
+  }
+
+  /**
+   * The binding of a write, from the read.
    */
   private function binding(array $preimage): array {
     return [

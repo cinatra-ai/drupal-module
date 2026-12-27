@@ -315,6 +315,14 @@ namespace Drupal\cinatra\ProtectedDraft {
       return ['revision_id' => 42];
     }
 
+    /**
+     * Records a publish step.
+     */
+    public function writePublished(array $request): array {
+      $this->calls[] = ['writePublished', $request];
+      return ['revision_id' => 42];
+    }
+
   }
 
 }
@@ -771,7 +779,7 @@ namespace {
   // The plugin attributes are read with getArguments(), which builds the
   // argument objects from the doubles above and never the Tool attribute.
   $plugin_source = dirname(__DIR__) . '/src/Plugin/tool/Tool/';
-  foreach (['WriteProtectedDraft', 'ReadProtectedRevision', 'WriteUnpublished', 'PublishUnpublished'] as $plugin) {
+  foreach (['WriteProtectedDraft', 'ReadProtectedRevision', 'WriteUnpublished', 'PublishUnpublished', 'WritePublished'] as $plugin) {
     require_once $plugin_source . $plugin . '.php';
   }
   $tool_arguments = static function (string $class): array {
@@ -801,6 +809,12 @@ namespace {
       'cinatra_publish_unpublished',
       'publishUnpublished',
       $binding_inputs,
+      [],
+    ],
+    'Drupal\cinatra\Plugin\tool\Tool\WritePublished' => [
+      'cinatra_write_published',
+      'writePublished',
+      $binding_inputs + ['updates' => 'map'],
       [],
     ],
   ];
