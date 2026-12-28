@@ -24,6 +24,7 @@ and the corresponding drupal.org release tag is the bare `<MAJOR>.<MINOR>.<PATCH
 - Removed the three same-origin broker routes the old sign-in needed (`/cinatra/token`, `/cinatra/widget-auth/init`, `/cinatra/widget-auth/token`). Nothing on the site calls them, and a stale page that does gets a plain 404.
 - The assistant panel loads only when it is opened, so viewing a node no longer contacts your Cinatra instance at all.
 - The assistant no longer appears if your Cinatra instance is on the same web address as this site. Keeping each editor's sign-in private needs the two to be separate addresses; the "Cinatra is unavailable" button stays visible instead.
+- Removed an unused message of the assistant panel and the `cinatra:content-applied` page event it raised. Cinatra never sent the message, so nothing changes on a site.
 
 ## 0.1.6
 - Declare Drupal 12 support.
