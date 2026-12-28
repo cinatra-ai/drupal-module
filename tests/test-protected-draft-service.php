@@ -691,7 +691,9 @@ foreach ($unpublished_refusals as $name => [$changes, $reason]) {
     $store->snapshot = array_merge($store->snapshot, $changes);
     require_refused_unsaved($store, static fn() => (new ProtectedDraftService($store))->writeUnpublished(unpublished_request()), $reason);
   };
-  if (!in_array($name, ['published page', 'another published translation'], TRUE)) {
+  // The missing transition of a published page has its own case above: this
+  // state is unpublished, which the published write refuses earlier.
+  if (!in_array($name, ['published page', 'another published translation', 'moderated without a transition back to its state'], TRUE)) {
     $cases['published write refuses before save: ' . $name] = static function () use ($changes, $reason): void {
       $store = published_store();
       $store->snapshot = array_merge($store->snapshot, $changes);
