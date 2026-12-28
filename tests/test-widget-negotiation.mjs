@@ -6,10 +6,8 @@
 //
 // This is the Drupal MIRROR of the WordPress source harness
 // (cinatra-ai/wordpress-plugin/tests/test-widget-negotiation.mjs). It differs
-// ONLY in the CMS seams: the drupalSettings.cinatra config accessor, the
-// node-native content context, and the in-place-refresh sink (a same-document
-// `cinatra:content-applied` CustomEvent rather than the WP wp.data
-// invalidateResolution). The §12 bridge assertions are identical.
+// ONLY in the CMS seams: the drupalSettings.cinatra config accessor and the
+// node-native content context. The §12 bridge assertions are identical.
 //
 // WHAT PROTOCOL 2 CHANGED, AND THEREFORE WHAT THIS HARNESS NOW ASSERTS.
 // Protocol 1's inbound envelope was a BOOTSTRAP and it carried the credential
@@ -38,9 +36,8 @@
 //     to the EXACT Cinatra origin (never "*"), with NO `auth` field and NO
 //     credential-shaped value anywhere in it; a protocol-1 READY is refused;
 //     origin + source-window binding rejects a spoofed READY; one context per
-//     frame; resize is CLAMPED; apply_intent is permission-checked, LRU-deduped,
-//     and routes through an IN-PLACE draft refresh (no egress, no reload —
-//     #1214).
+//     frame; resize is CLAMPED; the uplink type set is closed (the retired
+//     apply signal is dropped, cinatra#4847).
 //
 //   OUTBOUND CREDENTIAL REFUSAL: if the CMS context itself carries a
 //     credential-shaped value (a node bundle that is really a `cwu_…`), the
@@ -102,8 +99,8 @@ function carriesCredentialShape(value, depth = 0) {
 // ---------------------------------------------------------------------------
 // Minimal DOM/window shim. Records attachShadow, the data-cinatra-mounted marker,
 // the mounted iframe (sandbox attr + src + contentWindow), the frame window's
-// postMessage sink (CONTEXT capture), and the Drupal in-place-refresh sink (a
-// document `cinatra:content-applied` CustomEvent — the apply refresh).
+// postMessage sink (CONTEXT capture), and any event the widget dispatches on the
+// document (which must never happen).
 // ---------------------------------------------------------------------------
 /** A Map-backed `localStorage`, enough for getItem/setItem/removeItem. */
 function makeStorageStub(seed) {
@@ -198,9 +195,9 @@ function makeEnv(fetchImpl, sharedRoot, captured) {
     createElementNS() { return makeStubEl(false, "svg"); },
     querySelector() { return null; },
     addEventListener() {},
-    // The Drupal in-place-refresh sink: refreshCurrentDraft() dispatches a
-    // `cinatra:content-applied` CustomEvent here (no reload, no egress). Record it.
-    dispatchEvent(ev) { if (captured) { captured.applied.push(ev); } return true; },
+    // Recorded, so a test can prove that no message from the frame makes the
+    // widget dispatch an event on the page.
+    dispatchEvent(ev) { if (captured) { captured.documentEvents.push(ev); } return true; },
     head: makeStubEl(),
     body: makeStubEl(),
     readyState: "complete",
@@ -306,7 +303,7 @@ async function boot(fetchImpl, sharedRoot) {
 }
 
 function newCaptured() {
-  return { clickHandlers: [], textarea: null, byClass: {}, iframeEl: null, iframeSrc: null, windowPosts: [], applied: [] };
+  return { clickHandlers: [], textarea: null, byClass: {}, iframeEl: null, iframeSrc: null, windowPosts: [], documentEvents: [] };
 }
 
 // A synchronous MessagePort double for the §12b port transport: captures posts
@@ -534,59 +531,29 @@ async function main() {
     const afterOverMax = cwWidget && parseInt(String(cwWidget.style.height || "0"), 10);
     check("bridge: over-schema-max resize height (>20000) is REJECTED (height unchanged)", afterOverMax === clampedH);
 
-    // (9) apply_intent (untrusted selector) -> ONE in-place draft refresh via the
-    //     Drupal CustomEvent sink; a DUPLICATE id is deduped (LRU); a WRONG
-    //     correlationId is ignored; and NO content-egress fetch is made.
-    const fetchCountBeforeApply = fetched.length;
-    const applyMsg = (seq, id) => ({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.apply_intent", protocolVersion: 2, correlationId, seq, viewType: "content_change_proposal", proposalId: id } });
-    deliverToBridge(applyMsg(3, "prop-A"));
-    await flush();
-    check("bridge: the first apply_intent (seq 3) lands - no earlier uplink spent its sequence number", captured.applied.length === 1);
-    deliverToBridge(applyMsg(4, "prop-A"));      // duplicate id -> LRU dedup
-    await flush();
-    deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.apply_intent", protocolVersion: 2, correlationId: "WRONGcorrelationId012345", seq: 5, viewType: "content_change_proposal", proposalId: "prop-B" } });
-    await flush();
-    const oneRefresh = captured.applied.length === 1 &&
-      captured.applied[0].type === "cinatra:content-applied" &&
-      captured.applied[0].detail && captured.applied[0].detail.resourceId === "5";
-    const noApplyEgress = fetched.length === fetchCountBeforeApply; // no fetch at all on apply
-    check("bridge: apply_intent -> ONE in-place draft refresh (dup id + wrong correlationId ignored)", oneRefresh);
-    check("bridge: apply_intent does NOT egress (no fetch on apply — #1214)", noApplyEgress);
-
-    // (10) a DIFFERENT proposal id refreshes again (proves it was dedup, not a
-    //      one-shot latch).
-    deliverToBridge(applyMsg(6, "prop-C"));
-    await flush();
-    check("bridge: a new proposal id refreshes again (dedup, not a one-shot latch)", captured.applied.length === 2);
-
-    // (11) presence-XOR: an apply carrying BOTH selector keys (one empty) is
-    //      REJECTED (matches the core presence-XOR schema), so no refresh fires.
-    const beforeBoth = captured.applied.length;
-    deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.apply_intent", protocolVersion: 2, correlationId, seq: 7, viewType: "content_change_proposal", proposalId: "", changeSetId: "cs-1" } });
-    await flush();
-    check("bridge: apply carrying BOTH selector keys is rejected (presence-XOR, no refresh)", captured.applied.length === beforeBoth);
-
-    // (11b) THE SEQ GATE IS NOT SPENT BY A MESSAGE THAT WILL BE DROPPED. An
-    //       unknown uplink type carrying a high sequence number must not consume
-    //       the gate, or it would silence every legitimate uplink after it. The
-    //       closed type set is checked before the gate commits.
-    const beforeStarve = captured.applied.length;
-    deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.not_a_real_type", protocolVersion: 2, correlationId, seq: 999999 } });
-    await flush();
-    deliverToBridge(applyMsg(8, "prop-D"));
-    await flush();
-    check(
-      "bridge: an unknown uplink with a high seq does NOT starve the gate (a later valid uplink still lands)",
-      captured.applied.length === beforeStarve + 1,
-    );
     // The panel FLOOR: a reported height below it is RAISED to the floor, never
     //     honoured below it. MIN_PANEL_HEIGHT == 460, the height the panel opens
-    //     at; 100 + the 46px header is far below it. seq 9 follows the last
-    //     accepted uplink (8), so it spends no number another case needs.
-    deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 9, height: 100 } });
+    //     at; 100 + the 46px header is far below it.
+    deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 3, height: 100 } });
     await flush();
     const flooredH = cwWidget && parseInt(String(cwWidget.style.height || "0"), 10);
     check("bridge: a resize height below the panel floor is RAISED to the floor (exactly 460px)", flooredH === 460);
+
+    // (9) THE CLOSED UPLINK TYPE SET. The retired apply signal (cinatra#4847) is
+    //     an unknown type now: nothing happens in the editor, and its high
+    //     sequence number is not spent, so the next valid uplink still lands.
+    deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.apply_intent", protocolVersion: 2, correlationId, seq: 999999, viewType: "content_change_proposal", proposalId: "prop-A" } });
+    await flush();
+    check("bridge: the retired apply signal is dropped (nothing is refreshed in the editor)", captured.documentEvents.length === 0);
+    deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId: "WRONGcorrelationId012345", seq: 4, height: 500 } });
+    await flush();
+    check("bridge: an uplink with a wrong correlationId is ignored (height unchanged)", parseInt(String(cwWidget.style.height || "0"), 10) === flooredH);
+    deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 4, height: 500 } });
+    await flush();
+    check(
+      "bridge: an unknown uplink with a high seq does NOT starve the gate (a later valid uplink still lands, 500 + 46px header)",
+      parseInt(String(cwWidget.style.height || "0"), 10) === 546,
+    );
 
     // (12) DOCUMENT REPLACEMENT. The frame reloads — protocol 2 says a reload
     //      runs the sign-in ceremony again — and the replacement document
@@ -736,14 +703,14 @@ async function main() {
     const afterWindowUplink = cwWidget && parseInt(String(cwWidget.style.height || "0"), 10);
     check("port: a WINDOW-delivered uplink is IGNORED in port mode (uplinks ride the port only)", afterWindowUplink === clampedH);
 
-    // (P4) apply_intent over the PORT -> ONE in-place draft refresh (the Drupal
-    //      CustomEvent sink), targeting the parent's OWN canonical resource.
-    port.deliver({ type: "cinatra.embed.apply_intent", protocolVersion: 2, correlationId, seq: 3, viewType: "content_change_proposal", proposalId: "port-prop-A" });
+    // (P4) the retired apply signal over the PORT is dropped, and its high
+    //      sequence number is not spent.
+    port.deliver({ type: "cinatra.embed.apply_intent", protocolVersion: 2, correlationId, seq: 999999, viewType: "content_change_proposal", proposalId: "port-prop-A" });
     await flush();
-    const appliedOk = captured.applied.length === 1 &&
-      captured.applied[0].type === "cinatra:content-applied" &&
-      captured.applied[0].detail && captured.applied[0].detail.resourceId === "5";
-    check("port: apply_intent over the PORT -> ONE in-place draft refresh", appliedOk);
+    check("port: the retired apply signal over the PORT is dropped (no event on the page)", captured.documentEvents.length === 0);
+    port.deliver({ type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 3, height: 500 });
+    await flush();
+    check("port: the next valid uplink still lands (500 + 46px header)", parseInt(String(cwWidget.style.height || "0"), 10) === 546);
 
     // (P4b) NO REFUSED READY, OF ANY KIND, TEARS DOWN THE ESTABLISHED SESSION.
     //       The epoch reset sits after every validation for exactly this reason,
@@ -761,11 +728,11 @@ async function main() {
       deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: r.data, ports: [makePort()] });
     }
     await flush(30);
-    port.deliver({ type: "cinatra.embed.apply_intent", protocolVersion: 2, correlationId, seq: 4, viewType: "content_change_proposal", proposalId: "port-prop-B" });
+    port.deliver({ type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 4, height: 550 });
     await flush();
     check(
       "port: NO refused READY (bad version / bad nonce / bad seq) tears down the established session",
-      port.closed === false && port.posts.length === 1 && captured.applied.length === 2,
+      port.closed === false && port.posts.length === 1 && parseInt(String(cwWidget.style.height || "0"), 10) === 596,
     );
 
     // (P5) DOCUMENT REPLACEMENT over the port transport: the replacement
@@ -1016,6 +983,25 @@ async function main() {
     const noAuthField = !/citToken\s*:/.test(WIDGET_SRC) && !/cwuToken\s*:/.test(WIDGET_SRC);
     check("source: no broker endpoint is read and no widget-auth path is composed", noBrokerCalls && noWidgetAuthPath);
     check("source: no citToken/cwuToken field is composed anywhere", noAuthField);
+  }
+
+  // -------------------------------------------------------------------------
+  // THE INSTANCE ID, read by the running widget at mount and again at the send.
+  // -------------------------------------------------------------------------
+  {
+    const sentWith = async (atMount, atSend) => {
+      const d = await driveToMountedFrame({ instanceId: atMount });
+      if (!d.iframe) return "no frame";
+      d.env.sandbox.window.drupalSettings.cinatra.instanceId = atSend;
+      d.deliverToBridge({ origin: INSTANCE_ORIGIN, source: d.frameWin, data: readyMsgV2("instanceNonce0123456789") });
+      await flush(30);
+      return d.captured.windowPosts.map((post) => post.msg.cms.instanceId);
+    };
+    const longest = "i".repeat(200);
+    check("instance id: 200 characters are sent", String(await sentWith(longest, longest)) === longest);
+    check("instance id: 201 characters mount no frame", (await sentWith("i".repeat(201), "i1")) === "no frame");
+    check("instance id: one that is too long at the send is not sent", (await sentWith("i1", "i".repeat(201))).length === 0);
+    check("instance id: a number is sent as text", (await sentWith(42, 42))[0] === "42");
   }
 
   console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
