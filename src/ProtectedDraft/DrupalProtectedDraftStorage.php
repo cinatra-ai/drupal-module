@@ -544,6 +544,11 @@ final class DrupalProtectedDraftStorage implements ProtectedDraftStorageInterfac
         throw new ProtectedDraftRefusal('Updates must use editable revisioned fields and structured item values.');
       }
       if (!$node->getFieldDefinition($field)->isTranslatable()) {
+        // One stored value serves every language: this save would make it
+        // public in languages the person did not review.
+        if ($live && count($this->preimage->getTranslationLanguages()) > 1) {
+          throw new ProtectedDraftRefusal('A requested field has one value for all languages of this published page; it cannot be changed here.');
+        }
         $shared_fields[] = $field;
       }
       $this->assertItemShapes($node, $field, $items);
@@ -624,7 +629,26 @@ final class DrupalProtectedDraftStorage implements ProtectedDraftStorageInterfac
     // refilled or added a value differs.
     $stored_values = $this->values($stored->getTranslation($language), array_keys($updates));
     ProtectedDraftFieldScope::assertStoredAsReviewed($this->reviewedItems($stored->getTranslation($language), $requested_items, $candidate_items), $stored_values, $this->propertyTypes($stored->getTranslation($language), array_keys($updates)));
+    // The site shows the default row, which SQL stores apart from the revision
+    // checked above. Every field of every translation must be the same there.
+    $public = $this->hydrateDefault($storage, $nid);
+    if (!$public instanceof NodeInterface || $public->getRevisionId() !== $stored->getRevisionId()
+      || $this->comparableContent($public) !== $this->comparableContent($stored)) {
+      throw new ProtectedDraftRefusal('The page does not hold the values that were checked; the write was rolled back.');
+    }
     return (int) $node->getRevisionId();
+  }
+
+  /**
+   * The stored content in one order, to compare two reads of it.
+   */
+  private function comparableContent(NodeInterface $node): array {
+    $content = $this->draftContent($node);
+    ksort($content);
+    foreach ($content as &$fields) {
+      ksort($fields);
+    }
+    return $content;
   }
 
   /**

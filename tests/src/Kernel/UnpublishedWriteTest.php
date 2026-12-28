@@ -434,6 +434,67 @@ final class UnpublishedWriteTest extends KernelTestBase {
   }
 
   /**
+   * A field with one value for all languages keeps them all as they are.
+   */
+  public function testPublishedWriteRefusesFieldSharedByLanguages(): void {
+    FieldStorageConfig::create([
+      'entity_type' => 'node', 'field_name' => 'field_shared_note', 'type' => 'string',
+      'revisionable' => TRUE, 'translatable' => FALSE,
+    ])->save();
+    FieldConfig::create([
+      'entity_type' => 'node', 'bundle' => 'plain', 'field_name' => 'field_shared_note',
+      'label' => 'Shared note', 'translatable' => FALSE,
+    ])->save();
+    $updates = ['updates' => ['field_shared_note' => [['value' => 'Reviewed note']]]];
+    foreach ([TRUE, FALSE] as $other_published) {
+      $node = $this->livePage('plain', ['status' => TRUE, 'field_shared_note' => 'Old shared note']);
+      $node->addTranslation('fr', [
+        'title' => 'Page en ligne',
+        'status' => $other_published,
+        'changed' => $this->oldChanged,
+      ])->save();
+      $nid = (int) $node->id();
+      $preimage = $this->protectedDraft->prepare($nid, 'en', ['field_shared_note']);
+      $this->assertRefusedBeforeSave($nid, fn() => $this->protectedDraft->writePublished($this->binding($preimage) + $updates), 'one value for all languages');
+      $stored = $this->nodeStorage()->load($nid);
+      $this->assertSame('Old shared note', $stored->getTranslation('fr')->get('field_shared_note')->value);
+    }
+    // A page in one language has no other language to change.
+    $nid = (int) $this->livePage('plain', ['status' => TRUE, 'field_shared_note' => 'Old shared note'])->id();
+    $preimage = $this->protectedDraft->prepare($nid, 'en', ['field_shared_note']);
+    $result = $this->protectedDraft->writePublished($this->binding($preimage) + $updates);
+    $this->assertSame([['value' => 'Reviewed note']], $result['fields']['field_shared_note']);
+  }
+
+  /**
+   * The public row must hold the checked values, not only the new revision.
+   */
+  public function testWriteRollsBackWhenSaveHookWritesThePublicRowAlone(): void {
+    foreach (['public_title', 'public_other_title', 'public_note'] as $mode) {
+      foreach ([TRUE, FALSE] as $live) {
+        $node = $this->livePage('plain', ['status' => $live]);
+        $node->addTranslation('fr', ['title' => 'Autre page', 'status' => FALSE, 'changed' => $this->oldChanged])->save();
+        $nid = (int) $node->id();
+        $preimage = $this->protectedDraft->prepare($nid, 'en', ['title']);
+        $before = $this->snapshot($nid);
+        $request = $this->binding($preimage) + ['updates' => ['title' => [['value' => 'Reviewed title']]]];
+        ProtectedDraftProbe::arm($nid, $mode);
+        try {
+          $live ? $this->protectedDraft->writePublished($request) : $this->protectedDraft->writeUnpublished($request);
+          $this->fail('A public value that was not checked must refuse: ' . $mode);
+        }
+        catch (ProtectedDraftRefusal $expected) {
+          $this->assertStringContainsString('does not hold the values that were checked', $expected->getMessage());
+          $this->assertNotNull(ProtectedDraftProbe::$storedRevision, 'The real SQL save must precede the rollback.');
+        }
+        ProtectedDraftProbe::reset();
+        $this->assertSame($before, $this->snapshot($nid));
+        $this->assertRootFinished();
+      }
+    }
+  }
+
+  /**
    * Writing needs update access; publishing needs the published status.
    */
   public function testPermissionsAreTheEditorsOwn(): void {
