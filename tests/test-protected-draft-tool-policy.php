@@ -287,6 +287,8 @@ namespace Symfony\Component\DependencyInjection {
 
 namespace Drupal\cinatra\ProtectedDraft {
 
+  use Drupal\mcp_tools\Service\McpToolCallContext;
+
   /**
    * Provides the protected draft service dependency double.
    */
@@ -300,10 +302,24 @@ namespace Drupal\cinatra\ProtectedDraft {
     public array $calls = [];
 
     /**
+     * Whether each recorded call ran after enter() and before leave().
+     *
+     * @var bool[]
+     */
+    public array $insideContext = [];
+
+    /**
+     * Holds the tool-call context to observe, if any.
+     */
+    public function __construct(private readonly ?McpToolCallContext $context = NULL) {
+    }
+
+    /**
      * Records an unpublished write.
      */
     public function writeUnpublished(array $request): array {
       $this->calls[] = ['writeUnpublished', $request];
+      $this->insideContext[] = $this->context?->enters === 1 && $this->context->leaves === 0;
       return ['revision_id' => 42];
     }
 
@@ -312,6 +328,16 @@ namespace Drupal\cinatra\ProtectedDraft {
      */
     public function publishUnpublished(array $request): array {
       $this->calls[] = ['publishUnpublished', $request];
+      $this->insideContext[] = $this->context?->enters === 1 && $this->context->leaves === 0;
+      return ['revision_id' => 42];
+    }
+
+    /**
+     * Records a published write.
+     */
+    public function writePublished(array $request): array {
+      $this->calls[] = ['writePublished', $request];
+      $this->insideContext[] = $this->context?->enters === 1 && $this->context->leaves === 0;
       return ['revision_id' => 42];
     }
 
@@ -771,7 +797,7 @@ namespace {
   // The plugin attributes are read with getArguments(), which builds the
   // argument objects from the doubles above and never the Tool attribute.
   $plugin_source = dirname(__DIR__) . '/src/Plugin/tool/Tool/';
-  foreach (['WriteProtectedDraft', 'ReadProtectedRevision', 'WriteUnpublished', 'PublishUnpublished'] as $plugin) {
+  foreach (['WriteProtectedDraft', 'ReadProtectedRevision', 'WriteUnpublished', 'PublishUnpublished', 'WritePublished'] as $plugin) {
     require_once $plugin_source . $plugin . '.php';
   }
   $tool_arguments = static function (string $class): array {
@@ -801,6 +827,12 @@ namespace {
       'cinatra_publish_unpublished',
       'publishUnpublished',
       $binding_inputs,
+      [],
+    ],
+    'Drupal\cinatra\Plugin\tool\Tool\WritePublished' => [
+      'cinatra_write_published',
+      'writePublished',
+      $binding_inputs + ['updates' => 'map'],
       [],
     ],
   ];
@@ -840,8 +872,8 @@ namespace {
       }
     };
     $run = static function (AccessManager $manager, array $values) use ($class): array {
-      $service = new ProtectedDraftService();
       $context = new McpToolCallContext();
+      $service = new ProtectedDraftService($context);
       $tool = $class::create(new CinatraPolicyContainer([
         'cinatra.protected_draft' => $service,
         'mcp_tools.access_manager' => $manager,
@@ -856,6 +888,7 @@ namespace {
       [$result, $service, $context] = $run(new AccessManager(), $values);
       if (!$result->ok || $result->data['contract'] !== ProtectedDraftToolBase::CONTRACT
         || $service->calls !== [[$method, $values]]
+        || $service->insideContext !== [TRUE]
         || $context->enters !== 1 || $context->leaves !== 1) {
         throw new RuntimeException("$id did not run its one service method.");
       }

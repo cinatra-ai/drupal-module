@@ -51,6 +51,16 @@ interface ProtectedDraftStorageInterface {
   public function saveUnpublished(int $nid, string $language, array $updates, bool $publish, ?string $state): int;
 
   /**
+   * Saves one validated default revision of a published translation.
+   *
+   * It writes the given field values of that translation, which stays
+   * published. $state is the published workflow state that a moderated node
+   * keeps, and NULL for an unmoderated one. It returns the new revision
+   * identifier.
+   */
+  public function savePublished(int $nid, string $language, array $updates, ?string $state): int;
+
+  /**
    * Reads stored field values from this exact authorized revision/translation.
    */
   public function readRevision(int $nid, int $revision, string $language, array $fields): array;

@@ -54,6 +54,11 @@ final class DevSiteScopedToolTest extends KernelTestBase {
   private const PUBLISH_UNPUBLISHED = 'cinatra_publish_unpublished';
 
   /**
+   * The published write tool id.
+   */
+  private const WRITE_PUBLISHED = 'cinatra_write_published';
+
+  /**
    * {@inheritdoc}
    */
   protected static $modules = ['system', 'user', 'workflows', 'content_moderation', 'cinatra', 'cinatra_dev_site'];
@@ -87,7 +92,13 @@ final class DevSiteScopedToolTest extends KernelTestBase {
     $this->assertTrue($profile['component_public_only']);
     $this->assertFalse($profile['include_all_tools']);
     $this->assertFalse($profile['gateway_mode']);
-    $this->assertSame([self::READ, self::WRITE, self::WRITE_UNPUBLISHED, self::PUBLISH_UNPUBLISHED], CinatraDevSite::EXPOSED_TOOLS);
+    $this->assertSame([
+      self::READ,
+      self::WRITE,
+      self::WRITE_UNPUBLISHED,
+      self::PUBLISH_UNPUBLISHED,
+      self::WRITE_PUBLISHED,
+    ], CinatraDevSite::EXPOSED_TOOLS);
     $this->assertSame(CinatraDevSite::EXPOSED_TOOLS, $profile['tools']);
     $this->assertSame('cinatra', CinatraDevSite::PROFILE_ID);
     $this->assertSame(CinatraDevSite::PROFILE_ID, $profile['id']);
@@ -253,6 +264,7 @@ final class DevSiteScopedToolTest extends KernelTestBase {
       self::WRITE => $this->tool(self::WRITE, 'cinatra'),
       self::WRITE_UNPUBLISHED => $this->tool(self::WRITE_UNPUBLISHED, 'cinatra'),
       self::PUBLISH_UNPUBLISHED => $this->tool(self::PUBLISH_UNPUBLISHED, 'cinatra'),
+      self::WRITE_PUBLISHED => $this->tool(self::WRITE_PUBLISHED, 'cinatra'),
     ]);
     $binding = new ProfileBinding(Request::create('/_mcp_tools'));
     $scoped = new ScopedToolManager($inner, $binding);
@@ -260,7 +272,13 @@ final class DevSiteScopedToolTest extends KernelTestBase {
     $this->assertFalse($scoped->hasDefinition(self::READ));
     $binding->noteRead();
     $this->assertTrue($binding->bind(CinatraDevSite::PROFILE));
-    $this->assertSame([self::READ, self::WRITE, self::WRITE_UNPUBLISHED, self::PUBLISH_UNPUBLISHED], array_keys($scoped->getDefinitions()));
+    $this->assertSame([
+      self::READ,
+      self::WRITE,
+      self::WRITE_UNPUBLISHED,
+      self::PUBLISH_UNPUBLISHED,
+      self::WRITE_PUBLISHED,
+    ], array_keys($scoped->getDefinitions()));
     $this->assertTrue($scoped->hasDefinition(self::READ));
     $this->assertTrue($scoped->hasDefinition(self::PUBLISH_UNPUBLISHED));
     $this->assertSame([['getDefinitions', []]], $inner->calls);
