@@ -693,7 +693,12 @@ foreach ($unpublished_refusals as $name => [$changes, $reason]) {
   };
   // The missing transition of a published page has its own case above: this
   // state is unpublished, which the published write refuses earlier.
-  if (!in_array($name, ['published page', 'another published translation', 'moderated without a transition back to its state'], TRUE)) {
+  $not_for_published = [
+    'published page',
+    'another published translation',
+    'moderated without a transition back to its state',
+  ];
+  if (!in_array($name, $not_for_published, TRUE)) {
     $cases['published write refuses before save: ' . $name] = static function () use ($changes, $reason): void {
       $store = published_store();
       $store->snapshot = array_merge($store->snapshot, $changes);
