@@ -157,6 +157,12 @@ jobs:
           # symfony/runtime is pinned to false the way the module's own
           # composer.json pins it: it is a Composer plugin, and an unlisted
           # plugin aborts the install outright.
+          #
+          # masterminds/html5 is aliased because core-recommended of Drupal 11
+          # allows only 2.12.x, which security advisories cover, so Composer
+          # refuses to install it. The fixed 2.15.1 stands in under the version
+          # core asks for; the advisory check stays on. Remove the line when a
+          # Drupal 11 release allows a version without an advisory.
           cat > composer.json <<'JSON'
           {
               "name": "cinatra/kernel-test-fixture",
@@ -169,7 +175,8 @@ jobs:
               "require": {
                   "composer/installers": "^2",
                   "drupal/core-composer-scaffold": "${{ matrix.core }}",
-                  "drupal/core-recommended": "${{ matrix.core }}"
+                  "drupal/core-recommended": "${{ matrix.core }}",
+                  "masterminds/html5": "2.15.1 as 2.12.0"
               },
               "require-dev": {
                   "drupal/core-dev": "${{ matrix.core }}"
