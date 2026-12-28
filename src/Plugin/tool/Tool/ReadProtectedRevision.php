@@ -18,7 +18,7 @@ use Drupal\tool\TypedData\InputDefinition;
 #[Tool(
   id: 'cinatra_read_protected_revision',
   label: new TranslatableMarkup('Read protected page revision'),
-  description: new TranslatableMarkup('Read exact stored fields in the requested language. Omit revision_id to read the default preimage of a published or unpublished page and its revision/changed-time/workflow/content binding, which cinatra_write_protected_draft, cinatra_write_unpublished and cinatra_publish_unpublished compare; omit language there too to read the original translation, whose code the result reports in language. Supply revision_id to read that exact revision; never substitutes the default or latest.'),
+  description: new TranslatableMarkup('Read exact stored fields in the requested language. Omit revision_id to read the default preimage of a published or unpublished page and its revision/changed-time/workflow/content binding, which cinatra_write_protected_draft, cinatra_write_unpublished, cinatra_publish_unpublished and cinatra_write_published compare; omit language there too to read the original translation, whose code the result reports in language. Supply revision_id to read that exact revision; never substitutes the default or latest.'),
   operation: ToolOperation::Read,
   input_definitions: [
     'nid' => new InputDefinition(

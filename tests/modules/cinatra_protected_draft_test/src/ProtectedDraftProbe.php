@@ -222,6 +222,18 @@ final class ProtectedDraftProbe {
   public static function afterSave(NodeInterface $node): void {
     if ((int) $node->id() === self::$nid && self::$presaves > 0) {
       self::$storedRevision = (int) $node->getRevisionId();
+      // A save hook that writes the public row alone, past the revision row.
+      $public = [
+        'public_title' => ['node_field_data', 'title', 'en'],
+        'public_other_title' => ['node_field_data', 'title', 'fr'],
+        'public_note' => ['node__field_note', 'field_note_value', 'en'],
+      ][self::$mode] ?? NULL;
+      if ($public !== NULL) {
+        [$table, $column, $language] = $public;
+        \Drupal::database()->update($table)->fields([$column => 'Written past the revision'])
+          ->condition($table === 'node_field_data' ? 'nid' : 'entity_id', $node->id())
+          ->condition('langcode', $language)->execute();
+      }
     }
   }
 

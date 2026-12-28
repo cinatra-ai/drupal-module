@@ -53,6 +53,11 @@ final class DevSiteExposureVerifierTest extends KernelTestBase {
   private const PUBLISH_UNPUBLISHED = 'cinatra_publish_unpublished';
 
   /**
+   * The published write tool id.
+   */
+  private const WRITE_PUBLISHED = 'cinatra_write_published';
+
+  /**
    * The State key of the test alter's mode.
    */
   private const MODE = 'cinatra_dev_site_verify_test.mode';
@@ -102,6 +107,7 @@ final class DevSiteExposureVerifierTest extends KernelTestBase {
       self::WRITE => new ToolDefinition(['id' => self::WRITE, 'provider' => 'cinatra']),
       self::WRITE_UNPUBLISHED => new ToolDefinition(['id' => self::WRITE_UNPUBLISHED, 'provider' => 'cinatra']),
       self::PUBLISH_UNPUBLISHED => new ToolDefinition(['id' => self::PUBLISH_UNPUBLISHED, 'provider' => 'cinatra']),
+      self::WRITE_PUBLISHED => new ToolDefinition(['id' => self::WRITE_PUBLISHED, 'provider' => 'cinatra']),
       'other_tool' => new ToolDefinition(['id' => 'other_tool', 'provider' => 'other']),
     ];
     $this->container->get('config.storage')->write('mcp_tools_remote.settings', ['enabled' => TRUE, 'server_id' => '']);
