@@ -620,9 +620,9 @@ $check(
 );
 $check(
   strpos($theme_light_code, "#cw-fallback-error .cw-fe-close:focus-visible {\n  opacity: 1;\n  outline: 1px solid " . $theme_ring_ref . ";\n  outline-offset: 0;\n}") !== FALSE
-  && strpos($theme_light_code, '.cw-fe-close:hover') === FALSE
+  && preg_match('/\.cw-fe-close[^{}]*:hover/', (string) $theme_css_code) === 0
   && strpos($theme_light_code, "opacity: 0.55;") !== FALSE,
-  'the notice close is the bare close of the Toast: on focus it is opaque with a 1px outline in the ring role'
+  'the notice close is the bare close of the Toast: on focus it is opaque with a 1px outline in the ring role, and it has no hover rule, light or dark'
 );
 $check(
   substr_count($theme_dark_block, 'border-color: var(--cinatra-widget-dark-ring, #8fb0cc);') === 1
@@ -686,7 +686,8 @@ $check(
   'the not-loaded notice says the assistant has not loaded, the same text as the WordPress plugin'
 );
 $check(
-  strpos((string) file_get_contents(__DIR__ . '/../js/cinatra-widget.js'), "var CHROME_H = 55;") !== FALSE,
+  strpos($theme_widget_js, "var CHROME_H = 55;") !== FALSE
+  && strpos($theme_widget_js, 'Math.min(height + CHROME_H, maxPanelHeight())') !== FALSE,
   'auto-grow adds the chrome around the frame (55px: the 53px header and the 1px panel edge top and bottom)'
 );
 // The other literal of the style sheet is the black of the notice shadow
@@ -717,6 +718,19 @@ $check(
 // the X close of the Toast. No title line, no text glyph.
 $theme_tpl = (string) file_get_contents(__DIR__ . '/../cinatra.module');
 $theme_x = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+// The script writes the reason into #cw-fe-msg, so the message stands between
+// the icon and the close, in the row. The module joins the markup from strings.
+$theme_markup = (string) preg_replace("/'\s*\.\s*'/", '', $theme_tpl);
+$theme_row = '~<div id="cw-fallback-error"><div class="cw-fe-row"><svg class="cw-fe-icon"[^>]*>(?:(?!</svg>).)*</svg>'
+  . '<p class="cw-fe-msg" id="cw-fe-msg">\' \. \$cannot_connect \. \'</p>'
+  . '<button type="button" class="cw-fe-close" id="cw-fe-close"~';
+$check(
+  preg_match_all($theme_row, $theme_markup) === 1
+  && substr_count($theme_tpl, 'id="cw-fe-msg"') === 1
+  && strpos($theme_tpl, "\$cannot_connect = Html::escape((string) t('Could not connect to your Cinatra instance.'));") !== FALSE
+  && strpos($theme_fb_js, 'document.getElementById("cw-fe-msg")') !== FALSE,
+  'the message is in the row of the notice, after the icon and before the close'
+);
 $check(
   strpos($theme_tpl, 'class="cw-fe-row"') !== FALSE
   && strpos($theme_tpl, '<svg class="cw-fe-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>') !== FALSE
