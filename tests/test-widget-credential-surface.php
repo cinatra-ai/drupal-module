@@ -701,7 +701,8 @@ $check(
 );
 // New: the launcher and the fallback button are 60px
 // with a 28px mark, 24px from the bottom and the right, with their shadow. The
-// notice and the open panel sit 12px above them (bottom 96px).
+// notice sits 12px above the fallback button (bottom 96px). The open panel takes
+// the place of the launcher.
 $check(
   strpos($theme_light_code, "#cw-fallback-btn {\n  position: fixed;\n  bottom: 24px;\n  right: 24px;\n  width: 60px;\n  height: 60px;\n") !== FALSE
   && strpos($theme_light_code, "#cw-fallback-btn svg {\n  width: 28px;\n  height: 28px;\n}") !== FALSE
