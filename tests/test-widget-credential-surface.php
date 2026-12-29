@@ -312,6 +312,44 @@ $check(
   'a name outside the list is never printed'
 );
 
+// The dark colours and the optional colours of the theme (format 2).
+$optional = [
+  '--cinatra-widget-ring',
+  '--cinatra-widget-ring-halo',
+  '--cinatra-widget-edge',
+  '--cinatra-widget-ring-halo-header',
+  '--cinatra-widget-hover-header',
+];
+// Declarations for these names. Each has a value of its own, so a value under
+// a wrong name shows.
+$values = static function (array $names, int $first, string $prefix = '--cinatra-widget-'): string {
+  foreach ($names as $i => $name) {
+    $names[$i] = str_replace('--cinatra-widget-', $prefix, $name) . ':#' . dechex($first + $i);
+  }
+  return implode(';', $names);
+};
+$body = static fn (array $names): string => "/* cinatra-widget-theme format=2 pack=neutral mode=light,dark */\n:root{"
+  . $values($names, 0x101010) . "}\n@media (prefers-color-scheme: dark){:root{" . $values($names, 0x202020) . "}}\n";
+$rule = static fn (array $names): string => '#cinatra-root,#cw-fallback-btn,#cw-fallback-error{'
+  . $values($names, 0x101010) . ';' . $values($names, 0x202020, '--cinatra-widget-dark-') . '}';
+$all = array_merge($roles, $optional);
+$check(
+  $theme::css($theme::parse($body($all))) === $rule($all),
+  'an instance with the five optional colours: the rule has all sixteen, light and dark, each under its own name'
+);
+$check(
+  $theme::css($theme::parse($body($roles))) === $rule($roles),
+  'an instance without them: the rule has the eleven colours, light and dark, and no optional name'
+);
+$check(
+  $theme::parse(str_replace('#202020', 'red</style>', $body($roles))) === $parsed,
+  'one dark value that is not a colour: no dark colour is taken, the light ones stay'
+);
+$check(
+  $theme::css(array_merge($parsed, ['--cinatra-widget-ring' => 'red;}</style>'])) === $css,
+  'markup in an optional colour: the rule leaves that colour out and has the others'
+);
+
 // The transport: a GET with no credential and no redirect, behind the guard.
 $themeSource = (string) file_get_contents($root . '/src/WidgetTheme.php');
 $check(
@@ -323,9 +361,17 @@ $check(
   'the read is a GET behind the SSRF guard, follows no redirect and carries no credential'
 );
 
-// No colour literal for the chrome anywhere in the module.
+// No colour literal for the chrome in the module but the fallback values of the
+// dark rule and of the light focus rules (the ring and its halo).
 $fallbackCss = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($root . '/css/cinatra-fallback.css'));
-$check(preg_match('/#[0-9a-fA-F]{3,8}\b/', $fallbackCss) === 0, 'the fallback style sheet has no hex colour');
+$lightCss = (string) preg_replace([
+  '/@media \(prefers-color-scheme: dark\) \{.*?\n\}/s',
+  '/(?:border-color|outline): (?:\dpx solid )?var\(--cinatra-widget-ring(?:-halo)?, #[0-9a-f]{6}\);/',
+], '', $fallbackCss);
+$check(
+  $lightCss !== $fallbackCss && preg_match('/#[0-9a-fA-F]{3,8}\b/', $lightCss) === 0,
+  'the light rules of the fallback style sheet have no hex colour but the fallbacks of the focus'
+);
 $check(
   preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $fallbackCss) >= 8,
   'the fallback style sheet reads the widget theme with a system colour fallback'
