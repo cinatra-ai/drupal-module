@@ -558,7 +558,7 @@ foreach ([
     $fallbackCss
   ),
   'a light rule after the dark block' => $fallbackCss
-  . '#cw-fallback-btn { color: var(--cinatra-widget-logo, ButtonText); }',
+    . '#cw-fallback-btn { color: var(--cinatra-widget-logo, ButtonText); }',
 ] as $label => $changed) {
   $check(
     substr_count($changed, '{') === substr_count($changed, '}')
