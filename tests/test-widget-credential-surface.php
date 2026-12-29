@@ -241,7 +241,21 @@ echo "\n[W] the widget theme is read by a strict parser and printed whole or not
 
 require_once $root . '/src/WidgetTheme.php';
 $theme = '\Drupal\cinatra\WidgetTheme';
-$roles = $theme::ROLES;
+// The names of the theme file, written here and not read from the module: a
+// name that the module loses or misspells shows.
+$roles = [
+  '--cinatra-widget-surface',
+  '--cinatra-widget-foreground',
+  '--cinatra-widget-border',
+  '--cinatra-widget-header',
+  '--cinatra-widget-muted-foreground',
+  '--cinatra-widget-hover',
+  '--cinatra-widget-hover-foreground',
+  '--cinatra-widget-frame',
+  '--cinatra-widget-launcher',
+  '--cinatra-widget-launcher-border',
+  '--cinatra-widget-logo',
+];
 $decls = [];
 foreach ($roles as $i => $role) {
   $decls[] = $role . ':#' . str_pad(dechex(0x101010 + $i), 6, '0', STR_PAD_LEFT);
@@ -249,8 +263,22 @@ foreach ($roles as $i => $role) {
 $head = "/* cinatra-widget-theme format=1 pack=neutral mode=light */\n";
 $good = $head . ':root{' . implode(';', $decls) . "}\n";
 $parsed = $theme::parse($good);
-$check(count($parsed) === 11 && array_keys($parsed) === $roles, 'a good body gives each of the eleven roles');
-$check($parsed['--cinatra-widget-surface'] === '#101010', 'each value is the #rrggbb of the body');
+$check(
+  $parsed === array_combine($roles, [
+    '#101010',
+    '#101011',
+    '#101012',
+    '#101013',
+    '#101014',
+    '#101015',
+    '#101016',
+    '#101017',
+    '#101018',
+    '#101019',
+    '#10101a',
+  ]),
+  'a good body gives each of the eleven roles with its own #rrggbb of the body'
+);
 $check(
   count($theme::parse($head . ':root{' . implode(';', $decls) . ";--cinatra-widget-future-role:#abcdef}\n")) === 11,
   'a role this module does not know is left out, the rest stays'
@@ -281,15 +309,25 @@ $check(
 );
 $check(
   $theme::parse('') === []
-  && $theme::parse('<!doctype html><html></html>') === []
-  && $theme::parse($good . str_repeat(' ', $theme::MAX_BYTES)) === [],
-  'an empty body, an HTML page and a body over the size bound are refused'
+  && $theme::parse('<!doctype html><html></html>') === [],
+  'an empty body and an HTML page are refused'
+);
+// Both bodies have the form of format 2: only the size makes the difference.
+$sized = static function (int $bytes) use ($decls): string {
+  $start = "/* cinatra-widget-theme format=2 pack=neutral mode=light,dark */\n:root{"
+    . implode(';', $decls) . "}\n@media (prefers-color-scheme: dark){:root{";
+  return $start . str_repeat('x', $bytes - strlen($start) - 3) . "}}\n";
+};
+$check(
+  strlen($sized(2048)) === 2048
+  && $theme::parse($sized(2048)) === $parsed
+  && $theme::parse($sized(2049)) === [],
+  'a body of 2048 bytes is read, one of 2049 bytes is refused'
 );
 $css = $theme::css($parsed);
 $check(
-  preg_match('/^#cinatra-root,#cw-fallback-btn,#cw-fallback-error\{(?:--cinatra-widget-[a-z-]+:#[0-9a-f]{6};?){11}\}$/', $css) === 1
-  && !str_contains($css, ':root'),
-  'the rule sits on the widget host and the fallback chrome, with exactly the eleven roles'
+  $css === '#cinatra-root,#cw-fallback-btn,#cw-fallback-error{' . implode(';', $decls) . '}',
+  'the rule sits on the widget host and the fallback chrome, with exactly the eleven roles, each with its value'
 );
 $check($theme::css([]) === '', 'no theme prints nothing');
 foreach ([
@@ -312,6 +350,44 @@ $check(
   'a name outside the list is never printed'
 );
 
+// The dark colours and the optional colours of the theme (format 2).
+$optional = [
+  '--cinatra-widget-ring',
+  '--cinatra-widget-ring-halo',
+  '--cinatra-widget-edge',
+  '--cinatra-widget-ring-halo-header',
+  '--cinatra-widget-hover-header',
+];
+// Declarations for these names. Each has a value of its own, so a value under
+// a wrong name shows.
+$values = static function (array $names, int $first, string $prefix = '--cinatra-widget-'): string {
+  foreach ($names as $i => $name) {
+    $names[$i] = str_replace('--cinatra-widget-', $prefix, $name) . ':#' . dechex($first + $i);
+  }
+  return implode(';', $names);
+};
+$body = static fn (array $names): string => "/* cinatra-widget-theme format=2 pack=neutral mode=light,dark */\n:root{"
+  . $values($names, 0x101010) . "}\n@media (prefers-color-scheme: dark){:root{" . $values($names, 0x202020) . "}}\n";
+$rule = static fn (array $names): string => '#cinatra-root,#cw-fallback-btn,#cw-fallback-error{'
+  . $values($names, 0x101010) . ';' . $values($names, 0x202020, '--cinatra-widget-dark-') . '}';
+$all = array_merge($roles, $optional);
+$check(
+  $theme::css($theme::parse($body($all))) === $rule($all),
+  'an instance with the five optional colours: the rule has all sixteen, light and dark, each under its own name'
+);
+$check(
+  $theme::css($theme::parse($body($roles))) === $rule($roles),
+  'an instance without them: the rule has the eleven colours, light and dark, and no optional name'
+);
+$check(
+  $theme::parse(str_replace('#202020', 'red</style>', $body($roles))) === $parsed,
+  'one dark value that is not a colour: no dark colour is taken, the light ones stay'
+);
+$check(
+  $theme::css(array_merge($parsed, ['--cinatra-widget-ring' => 'red;}</style>'])) === $css,
+  'markup in an optional colour: the rule leaves that colour out and has the others'
+);
+
 // The transport: a GET with no credential and no redirect, behind the guard.
 $themeSource = (string) file_get_contents($root . '/src/WidgetTheme.php');
 $check(
@@ -323,13 +399,148 @@ $check(
   'the read is a GET behind the SSRF guard, follows no redirect and carries no credential'
 );
 
-// No colour literal for the chrome anywhere in the module.
+// No colour literal for the chrome in the module but the fallback values.
 $fallbackCss = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($root . '/css/cinatra-fallback.css'));
-$check(preg_match('/#[0-9a-fA-F]{3,8}\b/', $fallbackCss) === 0, 'the fallback style sheet has no hex colour');
+// Each declaration that can hold a colour, written here: a light colour is a
+// role with a system colour as its fallback, the ring and its halo have a
+// literal fallback in a focus rule, and a dark colour is a dark role with a
+// literal fallback. The black of the two shadows is no role.
+$colours = [
+  'light' => [
+    '#cw-fallback-btn' => [
+      'background-color: var(--cinatra-widget-frame, ButtonFace)',
+      'color: var(--cinatra-widget-logo, ButtonText)',
+      'border: 1px solid var(--cinatra-widget-launcher-border, ButtonBorder)',
+      'box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18)',
+    ],
+    '#cw-fallback-btn:hover' => [
+      'background-color: var(--cinatra-widget-hover, ButtonFace)',
+      'color: var(--cinatra-widget-hover-foreground, ButtonText)',
+    ],
+    '#cw-fallback-btn:focus-visible' => [
+      'border-color: var(--cinatra-widget-ring, #44657f)',
+      'outline: 3px solid var(--cinatra-widget-ring-halo, #c7d1d9)',
+    ],
+    '#cw-fallback-error' => [
+      'background-color: var(--cinatra-widget-surface, Canvas)',
+      'color: var(--cinatra-widget-foreground, CanvasText)',
+      'border: 1px solid var(--cinatra-widget-border, ButtonBorder)',
+      'box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1)',
+    ],
+    '#cw-fallback-error .cw-fe-icon' => [
+      'color: var(--cinatra-widget-muted-foreground, CanvasText)',
+    ],
+    '#cw-fallback-error .cw-fe-msg' => [
+      'color: inherit',
+    ],
+    '#cw-fallback-error .cw-fe-close' => [
+      'background: none',
+      'border: 0',
+      'color: currentColor',
+      'box-shadow: none',
+    ],
+    '#cw-fallback-error .cw-fe-close:focus-visible' => [
+      'outline: 1px solid var(--cinatra-widget-ring, #44657f)',
+    ],
+  ],
+  'dark' => [
+    '#cw-fallback-btn' => [
+      'background-color: var(--cinatra-widget-dark-frame, #0a0a0a)',
+      'color: var(--cinatra-widget-dark-logo, #fafafa)',
+      'border-color: var(--cinatra-widget-dark-launcher-border, #232323)',
+    ],
+    '#cw-fallback-btn:hover' => [
+      'background-color: var(--cinatra-widget-dark-hover, #262626)',
+      'color: var(--cinatra-widget-dark-hover-foreground, #fafafa)',
+    ],
+    '#cw-fallback-btn:focus-visible' => [
+      'border-color: var(--cinatra-widget-dark-ring, #8fb0cc)',
+      'outline-color: var(--cinatra-widget-dark-ring-halo, #323c44)',
+    ],
+    '#cw-fallback-error' => [
+      'background-color: var(--cinatra-widget-dark-surface, #171717)',
+      'color: var(--cinatra-widget-dark-foreground, #fafafa)',
+      'border-color: var(--cinatra-widget-dark-border, #2e2e2e)',
+    ],
+    '#cw-fallback-error .cw-fe-icon' => [
+      'color: var(--cinatra-widget-dark-muted-foreground, #a1a1a1)',
+    ],
+    '#cw-fallback-error .cw-fe-close:focus-visible' => [
+      'outline-color: var(--cinatra-widget-dark-ring, #8fb0cc)',
+    ],
+  ],
+];
+// The properties that hold no colour. Each other property counts as a colour.
+$plain = explode(' ', 'align-items border-radius bottom box-sizing cursor display flex '
+  . 'flex-shrink font font-display font-family font-size font-style '
+  . 'font-weight gap height justify-content letter-spacing line-height '
+  . 'margin min-height min-width opacity outline-offset overflow-wrap '
+  . 'padding place-items position right src text-transform transition '
+  . 'width z-index');
+// A part of the style sheet that is not a plain rule stands in the result as it
+// is.
+$readColours = static function (string $css) use ($plain): array {
+  $found = [];
+  $parts = explode('@media (prefers-color-scheme: dark) {', $css, 2) + ['', ''];
+  foreach (array_combine(['light', 'dark'], $parts) as $mode => $part) {
+    $rule = '/([^{}]+)\{([^{}]*)\}/';
+    preg_match_all($rule, $part, $rules, PREG_SET_ORDER);
+    foreach ($rules as [, $selector, $declarations]) {
+      foreach (array_filter(array_map('trim', explode(';', $declarations))) as $declaration) {
+        if (!in_array(trim(explode(':', $declaration)[0]), $plain, TRUE)) {
+          $found[$mode][trim($selector)][] = $declaration;
+        }
+      }
+    }
+    $rest = trim((string) preg_replace($rule, '', $part));
+    if ($rest !== ($mode === 'dark' ? '}' : '')) {
+      $found[$mode]['not read'] = $rest;
+    }
+  }
+  return $found;
+};
 $check(
-  preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $fallbackCss) >= 8,
-  'the fallback style sheet reads the widget theme with a system colour fallback'
+  preg_match_all('/@[^{;]+/', $fallbackCss, $atRules) === 2
+  && array_map('trim', $atRules[0]) === ['@font-face', '@media (prefers-color-scheme: dark)'],
+  'the fallback style sheet has one @media block, for dark, and no other at-rule but the font'
 );
+$check(
+  $readColours($fallbackCss) === $colours,
+  'the colours of the fallback style sheet are the expected ones: each in its rule, with its role and its fallback'
+);
+// The read must see each fault, or the check above proves nothing.
+foreach ([
+  'the ring literal on the button at rest' => [
+    'border: 1px solid var(--cinatra-widget-launcher-border, ButtonBorder);',
+    'border: 1px solid var(--cinatra-widget-launcher-border, ButtonBorder); border-color: var(--cinatra-widget-ring, #44657f);',
+  ],
+  'the ring literal as a ground in a focus rule' => [
+    'outline: 3px solid var(--cinatra-widget-ring-halo, #c7d1d9);',
+    'outline: 3px solid var(--cinatra-widget-ring-halo, #c7d1d9); background-color: var(--cinatra-widget-ring, #44657f);',
+  ],
+  'a misspelled dark role' => [
+    'var(--cinatra-widget-dark-muted-foreground, #a1a1a1)',
+    'var(--cinatra-widget-dark-mutted-foreground, #a1a1a1)',
+  ],
+  'the dark ground role as the dark text' => [
+    'color: var(--cinatra-widget-dark-foreground, #fafafa)',
+    'color: var(--cinatra-widget-dark-surface, #171717)',
+  ],
+  'a colour property outside the list' => [
+    'cursor: pointer;',
+    'cursor: pointer; caret-color: red;',
+  ],
+  'a coloured shadow' => [
+    '0 4px 16px rgba(0, 0, 0, 0.18)',
+    '0 4px 16px rgba(255, 0, 0, 0.18)',
+  ],
+] as $label => [$right, $fault]) {
+  $changed = str_replace($right, $fault, $fallbackCss);
+  $check(
+    $changed !== $fallbackCss && $readColours($changed) !== $colours,
+    "positive control: the read sees $label"
+  );
+}
 $check(
   preg_match('/fill="#[0-9a-fA-F]{3,8}"/', (string) file_get_contents($root . '/cinatra.module')) === 0,
   'the fallback logo takes currentColor, not a literal'
