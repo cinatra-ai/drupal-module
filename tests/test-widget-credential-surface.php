@@ -477,12 +477,17 @@ $plain = explode(' ', 'align-items border-radius bottom box-sizing cursor displa
   . 'margin min-height min-width opacity outline-offset overflow-wrap '
   . 'padding place-items position right src text-transform transition '
   . 'width z-index');
-// A part of the style sheet that is not a plain rule stands in the result as it
-// is.
+// The dark block has to be the last thing in the style sheet, with each dark
+// rule inside it: a rule after it would win over the dark ones. Without such a
+// block all rules count as light. A part that is not a plain rule stands in the
+// result as it is.
 $readColours = static function (string $css) use ($plain): array {
   $found = [];
-  $parts = explode('@media (prefers-color-scheme: dark) {', $css, 2) + ['', ''];
-  foreach (array_combine(['light', 'dark'], $parts) as $mode => $part) {
+  $block = '/^(.*)@media \(prefers-color-scheme: dark\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}\s*$/s';
+  $sheet = preg_match($block, $css, $parts)
+    ? ['light' => $parts[1], 'dark' => $parts[2]]
+    : ['light' => $css];
+  foreach ($sheet as $mode => $part) {
     $rule = '/([^{}]+)\{([^{}]*)\}/';
     preg_match_all($rule, $part, $rules, PREG_SET_ORDER);
     foreach ($rules as [, $selector, $declarations]) {
@@ -493,7 +498,7 @@ $readColours = static function (string $css) use ($plain): array {
       }
     }
     $rest = trim((string) preg_replace($rule, '', $part));
-    if ($rest !== ($mode === 'dark' ? '}' : '')) {
+    if ($rest !== '') {
       $found[$mode]['not read'] = $rest;
     }
   }
@@ -541,8 +546,34 @@ foreach ([
     "positive control: the read sees $label"
   );
 }
+foreach ([
+  'the end of the dark block after its first rule' => preg_replace(
+    ['/\}\s*\}\s*$/', '/(@media[^{]*\{[^{}]*\{[^{}]*\})/'],
+    ["}\n", "$1\n}"],
+    $fallbackCss
+  ),
+  'the dark block before the light rules' => preg_replace(
+    '/^(.*)(@media.*)$/s',
+    '$2$1',
+    $fallbackCss
+  ),
+  'a light rule after the dark block' => $fallbackCss
+  . '#cw-fallback-btn { color: var(--cinatra-widget-logo, ButtonText); }',
+] as $label => $changed) {
+  $check(
+    substr_count($changed, '{') === substr_count($changed, '}')
+    && $changed !== $fallbackCss && $readColours($changed) !== $colours,
+    "positive control: the read sees $label"
+  );
+}
+$moduleSource = (string) file_get_contents($root . '/cinatra.module');
 $check(
-  preg_match('/fill="#[0-9a-fA-F]{3,8}"/', (string) file_get_contents($root . '/cinatra.module')) === 0,
+  substr_count($moduleSource, 'id="cinatra-root"') === 1
+  && str_contains($moduleSource, "\$html = '<div id=\"cinatra-root\"></div>'"),
+  'the element that holds the window has no attribute that hides it'
+);
+$check(
+  preg_match('/fill="#[0-9a-fA-F]{3,8}"/', $moduleSource) === 0,
   'the fallback logo takes currentColor, not a literal'
 );
 
