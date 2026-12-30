@@ -472,6 +472,18 @@ $check(
   $oneLine((string) $atRest) === $oneLine($expectedAtRest),
   'the rules of the fallback button and its notice at rest are exactly these, in this order'
 );
+// The next two look at the text of the whole style sheet, with hover, focus and
+// dark mode.
+$fallbackCss = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($root . '/css/cinatra-fallback.css'));
+$themed = '/var\(--cinatra-widget-(?:ring|ring-halo|dark-[a-z-]+), #[0-9a-f]{6}\)/';
+$check(
+  preg_match('/#[0-9a-fA-F]{3,8}\b/', (string) preg_replace($themed, '', $fallbackCss)) === 0,
+  'the fallback style sheet has no hex colour but the fallback of the ring, of its halo and of the dark colours'
+);
+$check(
+  preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $fallbackCss) === 9,
+  'the fallback style sheet reads the widget theme with a system colour fallback, in nine places'
+);
 $moduleSource = (string) file_get_contents($root . '/cinatra.module');
 $check(
   substr_count($moduleSource, 'id="cinatra-root"') === 1
