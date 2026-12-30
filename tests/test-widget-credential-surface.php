@@ -283,7 +283,6 @@ $check(
   count($theme::parse($head . ':root{' . implode(';', $decls) . ";--cinatra-widget-future-role:#abcdef}\n")) === 11,
   'a role this module does not know is left out, the rest stays'
 );
-$check($theme::parse(str_replace('format=1', 'format=2', $good)) === [], 'another format version is refused');
 $check(
   $theme::parse($head . ':root{' . implode(';', array_slice($decls, 1)) . "}\n") === [],
   'a body without one of the eleven roles is refused'
@@ -302,10 +301,11 @@ $check(
 $check(
   $theme::parse(str_replace("}\n", "}</style><script>alert(1)</script>\n", $good)) === []
   && $theme::parse($good . "body{display:none}\n") === []
+  && $theme::parse($head . ':root{' . implode(';', $decls) . ";--other:#ffffff}\n") === []
   && $theme::parse($good . 'x') === []
   && $theme::parse($good . "\n") === []
   && $theme::parse(str_replace("\n", "\r\n", $good)) === [],
-  'markup, a second rule, text after the rule, a second line end and CRLF are refused'
+  'markup, a second rule, a property of another prefix, text after the rule, a second line end and CRLF are refused'
 );
 $check(
   $theme::parse('') === []
@@ -379,9 +379,33 @@ $check(
   $theme::css($theme::parse($body($roles))) === $rule($roles),
   'an instance without them: the rule has the eleven colours, light and dark, and no optional name'
 );
+$good2 = $body($roles);
+$dark1 = '--cinatra-widget-surface:#202020;';
 $check(
-  $theme::parse(str_replace('#202020', 'red</style>', $body($roles))) === $parsed,
-  'one dark value that is not a colour: no dark colour is taken, the light ones stay'
+  substr_count($good2, $dark1) === 1
+  && $theme::parse(str_replace('#202020', 'red</style>', $good2)) === $parsed
+  && $theme::parse(str_replace($dark1, $dark1 . $dark1, $good2)) === $parsed
+  && $theme::parse(str_replace($dark1, '', $good2)) === $parsed,
+  'a dark value that is not a colour, a dark name twice, a dark role absent: no dark colour is taken, the light ones stay'
+);
+// The bodies are correct but for the version, and each of the two is read with
+// its own one.
+$otherVersions = [];
+foreach (['', '0', '3', '9', '10', '20', '1.0', '2.0'] as $version) {
+  $otherVersions[] = $theme::parse(str_replace('format=1', 'format=' . $version, $good));
+  $otherVersions[] = $theme::parse(str_replace('format=2', 'format=' . $version, $good2));
+}
+$check(
+  count($parsed) === 11
+  && count($theme::parse($good2)) === 22
+  && $otherVersions === array_fill(0, 16, []),
+  'a body of another format version is refused, in the form of format 1 and in the form of format 2'
+);
+$head2 = strtok($good2, "\n") . "\n";
+$check(
+  $theme::parse(str_replace($head, $head2, $good)) === []
+  && $theme::parse(str_replace($head2, $head, $good2)) === [],
+  'the first line of one format on the rules of the other one is refused'
 );
 $check(
   $theme::css(array_merge($parsed, ['--cinatra-widget-ring' => 'red;}</style>'])) === $css,
