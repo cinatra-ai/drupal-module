@@ -198,6 +198,7 @@ function makeEnv(fetchImpl, sharedRoot, captured) {
     // Recorded, so a test can prove that no message from the frame makes the
     // widget dispatch an event on the page.
     dispatchEvent(ev) { if (captured) { captured.documentEvents.push(ev); } return true; },
+    documentElement: { clientWidth: 1280, clientHeight: 800 },
     head: makeStubEl(),
     body: makeStubEl(),
     readyState: "complete",
@@ -520,12 +521,12 @@ async function main() {
 
     // (8) resize: an in-range height ABOVE the panel cap is CLAMPED (not trusted);
     //     a height OVER the schema max is REJECTED. maxPanelHeight() ==
-    //     innerHeight(800) - 120 == 680; RESIZE_MAX_HEIGHT == 20000.
+    //     window height (800) - 48 == 752; RESIZE_MAX_HEIGHT == 20000.
     const cwWidget = captured.byClass["cw-widget"];
     deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 1, height: 5000 } });
     await flush();
     const clampedH = cwWidget && parseInt(String(cwWidget.style.height || "0"), 10);
-    check("bridge: in-range resize height above the cap is CLAMPED (<= 680px)", typeof clampedH === "number" && clampedH > 0 && clampedH <= 680);
+    check("bridge: in-range resize height above the cap is CLAMPED (752px)", clampedH === 752);
     deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 2, height: 999999 } });
     await flush();
     const afterOverMax = cwWidget && parseInt(String(cwWidget.style.height || "0"), 10);
@@ -533,7 +534,7 @@ async function main() {
 
     // The panel FLOOR: a reported height below it is RAISED to the floor, never
     //     honoured below it. MIN_PANEL_HEIGHT == 460, the height the panel opens
-    //     at; 100 + the 46px header is far below it.
+    //     at; 100 and the 55px around the frame are far below it.
     deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 3, height: 100 } });
     await flush();
     const flooredH = cwWidget && parseInt(String(cwWidget.style.height || "0"), 10);
@@ -551,8 +552,8 @@ async function main() {
     deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 4, height: 500 } });
     await flush();
     check(
-      "bridge: an unknown uplink with a high seq does NOT starve the gate (a later valid uplink still lands, 500 + 46px header)",
-      parseInt(String(cwWidget.style.height || "0"), 10) === 546,
+      "bridge: an unknown uplink with a high seq does NOT starve the gate (a later valid uplink still lands, 500 and the 55px around the frame)",
+      parseInt(String(cwWidget.style.height || "0"), 10) === 555,
     );
 
     // (12) DOCUMENT REPLACEMENT. The frame reloads — protocol 2 says a reload
@@ -697,7 +698,7 @@ async function main() {
     port.deliver({ type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 1, height: 5000 });
     await flush();
     const clampedH = cwWidget && parseInt(String(cwWidget.style.height || "0"), 10);
-    check("port: resize uplink over the PORT is CLAMPED (<= 680px)", typeof clampedH === "number" && clampedH > 0 && clampedH <= 680);
+    check("port: resize uplink over the PORT is CLAMPED (752px)", clampedH === 752);
     deliverToBridge({ origin: INSTANCE_ORIGIN, source: frameWin, data: { type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 2, height: 100 } });
     await flush();
     const afterWindowUplink = cwWidget && parseInt(String(cwWidget.style.height || "0"), 10);
@@ -710,7 +711,7 @@ async function main() {
     check("port: the retired apply signal over the PORT is dropped (no event on the page)", captured.documentEvents.length === 0);
     port.deliver({ type: "cinatra.embed.resize", protocolVersion: 2, correlationId, seq: 3, height: 500 });
     await flush();
-    check("port: the next valid uplink still lands (500 + 46px header)", parseInt(String(cwWidget.style.height || "0"), 10) === 546);
+    check("port: the next valid uplink still lands (500 and the 55px around the frame)", parseInt(String(cwWidget.style.height || "0"), 10) === 555);
 
     // (P4b) NO REFUSED READY, OF ANY KIND, TEARS DOWN THE ESTABLISHED SESSION.
     //       The epoch reset sits after every validation for exactly this reason,
@@ -732,7 +733,7 @@ async function main() {
     await flush();
     check(
       "port: NO refused READY (bad version / bad nonce / bad seq) tears down the established session",
-      port.closed === false && port.posts.length === 1 && parseInt(String(cwWidget.style.height || "0"), 10) === 596,
+      port.closed === false && port.posts.length === 1 && parseInt(String(cwWidget.style.height || "0"), 10) === 605,
     );
 
     // (P5) DOCUMENT REPLACEMENT over the port transport: the replacement

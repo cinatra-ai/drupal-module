@@ -255,7 +255,7 @@ $check(
   count($theme::parse($head . ':root{' . implode(';', $decls) . ";--cinatra-widget-future-role:#abcdef}\n")) === 11,
   'a role this module does not know is left out, the rest stays'
 );
-$check($theme::parse(str_replace('format=1', 'format=2', $good)) === [], 'another format version is refused');
+$check($theme::parse(str_replace('format=1', 'format=3', $good)) === [], 'another format version is refused');
 $check(
   $theme::parse($head . ':root{' . implode(';', array_slice($decls, 1)) . "}\n") === [],
   'a body without one of the eleven roles is refused'
@@ -323,9 +323,13 @@ $check(
   'the read is a GET behind the SSRF guard, follows no redirect and carries no credential'
 );
 
-// No colour literal for the chrome anywhere in the module.
+// No colour literal for the chrome in the module but the fallback values.
 $fallbackCss = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($root . '/css/cinatra-fallback.css'));
-$check(preg_match('/#[0-9a-fA-F]{3,8}\b/', $fallbackCss) === 0, 'the fallback style sheet has no hex colour');
+$themed = '/var\(--cinatra-widget-(?:ring|ring-halo|dark-[a-z-]+), #[0-9a-f]{6}\)/';
+$check(
+  preg_match('/#[0-9a-fA-F]{3,8}\b/', (string) preg_replace($themed, '', $fallbackCss)) === 0,
+  'the fallback style sheet has no hex colour but the fallback of the ring, of its halo and of the dark colours'
+);
 $check(
   preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $fallbackCss) >= 8,
   'the fallback style sheet reads the widget theme with a system colour fallback'
