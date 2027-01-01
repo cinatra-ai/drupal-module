@@ -255,7 +255,7 @@ $check(
   count($theme::parse($head . ':root{' . implode(';', $decls) . ";--cinatra-widget-future-role:#abcdef}\n")) === 11,
   'a role this module does not know is left out, the rest stays'
 );
-$check($theme::parse(str_replace('format=1', 'format=2', $good)) === [], 'another format version is refused');
+$check($theme::parse(str_replace('format=1', 'format=3', $good)) === [], 'another format version is refused');
 $check(
   $theme::parse($head . ':root{' . implode(';', array_slice($decls, 1)) . "}\n") === [],
   'a body without one of the eleven roles is refused'
@@ -312,6 +312,56 @@ $check(
   'a name outside the list is never printed'
 );
 
+// The dark colours and the optional colours of the theme (format 2).
+$all = array_merge($roles, [
+  '--cinatra-widget-ring',
+  '--cinatra-widget-ring-halo',
+  '--cinatra-widget-edge',
+  '--cinatra-widget-ring-halo-header',
+  '--cinatra-widget-hover-header',
+]);
+// The declarations of these names, each with a value of its own.
+$list = static function (array $names, int $first): string {
+  foreach ($names as $i => $name) {
+    $names[$i] = $name . ':#' . dechex($first + $i);
+  }
+  return implode(';', $names);
+};
+$dark = static fn (array $names): array => str_replace('--cinatra-widget-', '--cinatra-widget-dark-', $names);
+$body = static fn (array $names): string => "/* cinatra-widget-theme format=2 pack=neutral mode=light,dark */\n:root{"
+  . $list($names, 0x101010) . "}\n@media (prefers-color-scheme: dark){:root{" . $list($names, 0x202020) . "}}\n";
+$host = '#cinatra-root,#cw-fallback-btn,#cw-fallback-error{';
+foreach ([
+  'all sixteen colours' => $all,
+  'only the eleven that must be there' => $roles,
+] as $label => $names) {
+  $check(
+    $theme::css($theme::parse($body($names)))
+    === $host . $list($names, 0x101010) . ';' . $list($dark($names), 0x202020) . '}',
+    "an instance that sends $label: the rule has each one, light and dark, under its own name"
+  );
+}
+$surface = '--cinatra-widget-surface:#202020;';
+$badDark = [];
+foreach (['--cinatra-widget-surface:red</style>;', $surface . $surface, ''] as $bad) {
+  $badDark[] = $theme::parse(str_replace($surface, $bad, $body($roles)));
+}
+$check(
+  $badDark === [$parsed, $parsed, $parsed],
+  'a dark value that is no colour, a dark name twice, a dark name absent: the light colours stay, no dark one is taken'
+);
+$printed = [];
+foreach (['--cinatra-widget-hover-header', '--cinatra-widget-dark-surface'] as $name) {
+  $printed[] = $theme::css(array_merge($theme::parse($body($all)), [$name => 'red;}</style>']));
+}
+$check(
+  $printed === [
+    $host . $list(array_slice($all, 0, 15), 0x101010) . ';' . $list($dark($all), 0x202020) . '}',
+    $host . $list($all, 0x101010) . '}',
+  ],
+  'markup in a stored colour is not printed: an optional one is left out alone, a dark one with all dark ones'
+);
+
 // The transport: a GET with no credential and no redirect, behind the guard.
 $themeSource = (string) file_get_contents($root . '/src/WidgetTheme.php');
 $check(
@@ -323,9 +373,13 @@ $check(
   'the read is a GET behind the SSRF guard, follows no redirect and carries no credential'
 );
 
-// No colour literal for the chrome anywhere in the module.
+// No colour literal for the chrome in the module but the fallback values.
 $fallbackCss = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($root . '/css/cinatra-fallback.css'));
-$check(preg_match('/#[0-9a-fA-F]{3,8}\b/', $fallbackCss) === 0, 'the fallback style sheet has no hex colour');
+$themed = '/var\(--cinatra-widget-(?:ring|ring-halo|dark-[a-z-]+), #[0-9a-f]{6}\)/';
+$check(
+  preg_match('/#[0-9a-fA-F]{3,8}\b/', (string) preg_replace($themed, '', $fallbackCss)) === 0,
+  'the fallback style sheet has no hex colour but the fallback of the ring, of its halo and of the dark colours'
+);
 $check(
   preg_match_all('/var\(--cinatra-widget-[a-z-]+, [A-Za-z]+\)/', $fallbackCss) >= 8,
   'the fallback style sheet reads the widget theme with a system colour fallback'
